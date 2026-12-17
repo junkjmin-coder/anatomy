@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Anatomy atlas</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.min.js",
+  "three/addons/": "./vendor/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<aside id="panel">
+  <header>
+    <h1>Anatomy atlas</h1>
+    <button id="panelToggle" aria-expanded="false" aria-controls="panelBody">Systems</button>
+  </header>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search structures…" autocomplete="off" spellcheck="false" aria-label="Search structures">
+    <ul id="results" role="listbox" hidden></ul>
+  </div>
+  <div id="panelBody">
+    <ul id="systems"></ul>
+    <p class="hint">Drag to rotate · scroll / pinch to zoom · right-drag / two fingers to pan · double-click to centre</p>
+  </div>
+</aside>
+
+<section id="info" hidden>
+  <button id="infoClose" class="icon" aria-label="Deselect">×</button>
+  <h2 id="infoName"></h2>
+  <p id="infoMeta"></p>
+  <p id="infoPath"></p>
+  <div class="actions">
+    <button id="actFocus">Focus</button>
+    <button id="actHide">Hide</button>
+    <button id="actIsolate">Isolate</button>
+  </div>
+</section>
+
+<button id="showAll" hidden>Show all</button>
+<div id="tip" hidden></div>
+<div id="status">Loading…</div>
+<footer id="attrib">Models: <a href="https://www.z-anatomy.com/" target="_blank" rel="noopener">Z-Anatomy</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), based on <a href="https://lifesciencedb.jp/bp3d/" target="_blank" rel="noopener">BodyParts3D</a> © DBCLS</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
