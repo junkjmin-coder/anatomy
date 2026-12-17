@@ -232,6 +232,8 @@ export function createQuiz(A) {
     return el('div', { className: 'qhead' }, kids[0], score, ...kids.slice(1));
   }
   function btn(text, onclick, cls = '') { return el('button', { textContent: text, onclick, className: cls }); }
+  // Element.append() would print null as the word "null", so optional parts are filtered here
+  const put = (...kids) => bar.append(...kids.filter((k) => k !== null && k !== false));
 
   function render() {
     bar.hidden = state === 'closed';
@@ -274,7 +276,7 @@ export function createQuiz(A) {
         vary = e.target.checked;
         try { localStorage.setItem('atlas.quiz.vary', vary ? '1' : '0'); } catch { /* private mode */ }
       } });
-      bar.append(
+      put(
         el('div', { className: 'qhead' }, el('strong', { textContent: 'Quiz' }), seg, btn('Close', close)),
         el('p', { className: 'qprompt' }, mode === 'name'
           ? 'A structure is highlighted — pick its name.' : 'A name is shown — tap that structure.'),
@@ -294,7 +296,7 @@ export function createQuiz(A) {
     if (state === 'summary') {
       const list = el('ul', { className: 'qmissed' }, ...missedZids().map((z) =>
         el('li', {}, btn(A.label(z), () => A.showStructure(z)))));
-      bar.append(
+      put(
         head(el('strong', { textContent: 'Round finished' })),
         el('p', { className: 'qprompt' }, `Score: ${right} / ${asked}` + (missed.length ? ` — missed ${missed.length}:` : ' — nothing missed.')),
         missed.length ? list : null,
@@ -318,11 +320,11 @@ export function createQuiz(A) {
         b.disabled = answered;
         return b;
       }));
-      bar.append(head(el('span', { className: 'qprompt', textContent: 'Name the highlighted structure' }), btn('End', end)), grid,
+      put(head(el('span', { className: 'qprompt', textContent: 'Name the highlighted structure' }), btn('End', end)), grid,
         el('div', { className: 'qfoot' }, fb, nextBtn));
     } else {
       if (!answered && !feedback) fb.textContent = 'Tap it in 3D. Rotate and zoom as needed.';
-      bar.append(head(el('span', { className: 'qprompt' }, 'Find: ', el('strong', { textContent: A.label(cur) })), btn('End', end)),
+      put(head(el('span', { className: 'qprompt' }, 'Find: ', el('strong', { textContent: A.label(cur) })), btn('End', end)),
         el('div', { className: 'qfoot' }, fb, answered ? nextBtn : btn('Show me', showMe)));
     }
   }
