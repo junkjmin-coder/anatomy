@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Anatomy atlas</title>
+<meta name="theme-color" content="#1c1f23">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Anatomy">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
 { "imports": {
@@ -18,12 +26,42 @@
 <aside id="panel">
   <header>
     <h1>Anatomy atlas</h1>
-    <button id="panelToggle" aria-expanded="false" aria-controls="panelBody">Systems</button>
+    <nav class="toolbar">
+      <button id="tbQuiz" aria-pressed="false">Quiz</button>
+      <button id="tbSlice" aria-pressed="false" aria-controls="slicePane">Slice</button>
+      <button id="tbScenes" aria-pressed="false" aria-controls="scenesPane">Scenes</button>
+      <button id="panelToggle" aria-expanded="false" aria-controls="panelBody">Systems</button>
+    </nav>
   </header>
   <div class="search">
     <input id="search" type="search" placeholder="Search structures…" autocomplete="off" spellcheck="false" aria-label="Search structures">
     <ul id="results" role="listbox" hidden></ul>
+    <label class="searchDesc"><input id="searchDesc" type="checkbox"> <span><span class="long">Search in </span>descriptions</span></label>
   </div>
+
+  <div id="slicePane" class="pane" hidden>
+    <div class="seg wide" id="sliceAxis">
+      <button data-axis="">Off</button><button data-axis="y">Axial</button><button data-axis="z">Coronal</button><button data-axis="x">Sagittal</button>
+    </div>
+    <div class="row">
+      <input id="slicePos" type="range" min="0" max="1000" step="1" value="500" aria-label="Slice position" disabled>
+      <button id="sliceFlip" disabled>Flip</button>
+    </div>
+  </div>
+
+  <div id="scenesPane" class="pane" hidden>
+    <div class="row"><button id="sceneSave" class="grow">Save current view…</button></div>
+    <ul id="sceneList" class="list"></ul>
+    <h3>Notes</h3>
+    <ul id="noteList" class="list"></ul>
+    <div class="row">
+      <button id="exportBtn" class="grow">Export</button>
+      <button id="importBtn" class="grow">Import</button>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint">Export / Import moves notes, scenes and quiz stats between devices (one JSON file; import merges).</p>
+  </div>
+
   <div id="panelBody">
     <ul id="systems"></ul>
     <p class="hint">Drag to rotate · scroll / pinch to zoom · right-drag / two fingers to pan · double-click to centre</p>
@@ -36,13 +74,25 @@
   <p id="infoMeta"></p>
   <p id="infoPath"></p>
   <p id="infoNote" hidden></p>
+  <p id="infoAttach" hidden></p>
+  <details id="desc" hidden>
+    <summary>Description</summary>
+    <div id="descChips" hidden></div>
+    <div id="descBody"></div>
+    <p class="src">Text: Wikipedia via Z-Anatomy (CC BY-SA 4.0) — may contain errors; check against your lecture notes.</p>
+  </details>
+  <label class="mynote">My notes<textarea id="myNote" rows="2" placeholder="Saved on this device"></textarea></label>
   <div class="actions">
     <button id="actFocus">Focus</button>
     <button id="actHide">Hide</button>
     <button id="actIsolate">Isolate</button>
   </div>
+  <button id="actAttach" hidden>Attachments</button>
 </section>
 
+<section id="quiz" hidden aria-live="polite"></section>
+
+<div id="legend" hidden><span class="dot origin"></span>Origin <span class="dot insertion"></span>Insertion</div>
 <button id="showAll" hidden>Show all</button>
 <div id="tip" hidden></div>
 <div id="status">Loading…</div>

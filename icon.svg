@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#1c1f23"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- skull outline -->
+    <path d="M256 92c-86 0-146 60-146 140 0 44 18 78 46 100v52c0 14 11 24 24 24h152c13 0 24-10 24-24v-52c28-22 46-56 46-100 0-80-60-140-146-140z"
+      fill="#e6dcc3" stroke="#e6dcc3" stroke-width="8"/>
+    <!-- eye sockets, nose, teeth -->
+    <ellipse cx="200" cy="250" rx="38" ry="34" fill="#1c1f23"/>
+    <ellipse cx="312" cy="250" rx="38" ry="34" fill="#1c1f23"/>
+    <path d="M256 290l-20 40h40z" fill="#1c1f23"/>
+    <path d="M206 372v32M236 372v36M276 372v36M306 372v32" stroke="#1c1f23" stroke-width="10"/>
+    <!-- slice plane -->
+    <path d="M70 196h372" stroke="#36b3ff" stroke-width="14"/>
+  </g>
+</svg>

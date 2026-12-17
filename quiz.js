@@ -1,0 +1,243 @@
+// Quiz bar: "Name it" (choose the name of the highlighted structure) and "Find it" (tap the named one).
+// A is the small API app.js hands in; the quiz never touches three.js directly.
+
+const ROUND = 10;
+
+const shuffle = (a) => {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+const commonPrefix = (a = [], b = []) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...kids.filter((k) => k !== null && k !== false));
+  return e;
+}
+
+export function createQuiz(A) {
+  const S = A.structures, bar = A.bar;
+  let mode = 'name';
+  let state = 'closed';        // closed | setup | ask | answered | summary
+  let queue = [], cur = null, asked = 0, right = 0, missed = [], options = [], chosen = null, feedback = null;
+  let reframeFind = true;      // Find it: frame the pool again after a reveal moved the camera
+  let vary = localStorage.getItem('atlas.quiz.vary') !== '0';   // Name it: random viewpoint per question
+
+  // shortcut: weighted by miss count, not real spaced repetition; add SM-2 style scheduling if wanted
+  const misses = (z) => { const [r, w] = A.stats[A.keyOf(z)] || [0, 0]; return w - r; };
+  const weakPool = () => A.pool().filter((z) => misses(z) > 0);
+  // weighted random order (Efraimidis–Spirakis): weight 1, plus 2 per miss in excess of hits
+  const weightedOrder = (zids) => zids.map((z) => ({ z, k: Math.random() ** (1 / (1 + 2 * Math.max(0, misses(z)))) }))
+    .sort((a, b) => b.k - a.k).map((x) => x.z);
+
+  // Three wrong names from the same system, preferring the closest position in the path tree
+  // (same parent group first). Names are distinct, so "same name, other side" never appears.
+  function distractors(zid) {
+    const t = S[zid], seen = new Set([t.n]), cand = [];
+    for (const s of S) {
+      if (s.s !== t.s || seen.has(s.n) || s.n.startsWith('Unnamed')) continue;
+      seen.add(s.n);
+      cand.push({ n: s.n, k: commonPrefix(s.path, t.path) + Math.random() * 0.5 });
+    }
+    return cand.sort((a, b) => b.k - a.k).slice(0, 3).map((c) => c.n);
+  }
+
+  function open() {
+    if (state !== 'closed') return;
+    state = 'setup';
+    A.onOpen();
+    render();
+  }
+
+  function close() {
+    state = 'closed';
+    cur = null;
+    A.mark(null);
+    render();
+    A.onClose();
+  }
+
+  // pool.retry: ask all of them, any count (Retry missed, Weak spots)
+  function start(pool) {
+    if (pool.retry && !pool.length) {
+      feedback = { bad: true, text: 'No weak spots in the current pool yet — structures you miss more often than you get right land here.' };
+      state = 'setup';
+      return render();
+    }
+    if (pool.length < 4 && !pool.retry) {
+      feedback = { bad: true, text: `Only ${pool.length} visible structure${pool.length === 1 ? '' : 's'} in the quiz pool — need at least 4. Turn systems On or use Show all.` };
+      state = 'setup';
+      return render();
+    }
+    queue = weightedOrder(shuffle([...pool])).slice(0, pool.retry ? Math.max(pool.length, 1) : ROUND);
+    asked = right = 0;
+    missed = [];
+    reframeFind = true;
+    next();
+  }
+
+  async function next() {
+    feedback = null;
+    chosen = null;
+    while (queue.length && !A.isPickable(queue[0])) queue.shift();   // hidden since the round started
+    if (!queue.length) { state = 'summary'; A.mark(null); return render(); }
+    cur = queue.shift();
+    state = 'ask';
+    A.clearSelection();   // an open info card could name the answer
+    if (mode === 'name') {
+      options = shuffle([S[cur].n, ...distractors(cur)]);
+      A.mark(cur);
+      render();
+      await A.frame(cur, vary);
+    } else {
+      A.mark(null);
+      render();
+      if (reframeFind) { reframeFind = false; A.framePool(); }
+    }
+  }
+
+  function record(ok, text) {
+    A.recordAnswer(A.keyOf(cur), ok);
+    asked++;
+    if (ok) right++;
+    else if (!missed.includes(A.keyOf(cur))) missed.push(A.keyOf(cur));   // keyed, like notes and scenes
+    feedback = { bad: !ok, text };
+    state = 'answered';
+    render();
+  }
+
+  function answerName(name) {
+    if (state !== 'ask' || mode !== 'name') return;
+    chosen = name;
+    const ok = name === S[cur].n;
+    record(ok, ok ? `Correct — ${A.label(cur)}` : `Wrong — it is ${A.label(cur)}`);
+  }
+
+  // Find it: called by app.js with the zid the student tapped.
+  function tap(zid) {
+    if (state !== 'ask' || mode !== 'find') return;
+    const t = S[cur], s = S[zid];
+    if (s.n === t.n && (!t.side || s.side === t.side)) {
+      A.mark(zid);
+      return record(true, `Correct — ${A.label(zid)}`);
+    }
+    A.mark(cur);
+    reframeFind = true;
+    A.frame(cur);
+    if (s.n === t.n) record(false, `Other side — you tapped the ${A.sideWord(s.side)} one. The ${A.sideWord(t.side)} one is highlighted.`);
+    else record(false, `That was ${A.label(zid)}. ${A.label(cur)} is highlighted.`);
+  }
+
+  function showMe() {
+    if (state !== 'ask' || mode !== 'find') return;
+    A.mark(cur);
+    reframeFind = true;
+    A.frame(cur);
+    record(false, `Here is ${A.label(cur)}.`);
+  }
+
+  function end() {
+    if (asked === 0) { state = 'setup'; feedback = null; A.mark(null); return render(); }
+    state = 'summary';
+    feedback = null;
+    A.mark(null);
+    render();
+  }
+
+  async function retryMissed() {
+    const zids = missedZids();
+    await A.makeVisible(zids);
+    const pool = zids.filter(A.isPickable);
+    pool.retry = true;
+    if (!pool.length) { feedback = { bad: true, text: 'The missed structures could not be shown.' }; return render(); }
+    start(pool);
+  }
+
+  const missedZids = () => missed.map(A.zidOf).filter((z) => z !== undefined);
+
+  // ---------- rendering ----------
+  function head(...kids) {
+    const score = asked ? el('span', { className: 'qscore', textContent: `${right} / ${asked}` }) : null;
+    return el('div', { className: 'qhead' }, kids[0], score, ...kids.slice(1));
+  }
+  function btn(text, onclick, cls = '') { return el('button', { textContent: text, onclick, className: cls }); }
+
+  function render() {
+    bar.hidden = state === 'closed';
+    bar.className = state;
+    bar.replaceChildren();
+    if (state === 'closed') return;
+    const fb = el('p', { className: 'qfb' + (feedback?.bad ? ' bad' : feedback ? ' good' : '') }, feedback?.text || '');
+
+    if (state === 'setup') {
+      const seg = el('span', { className: 'seg' },
+        ...[['name', 'Name it'], ['find', 'Find it']].map(([m, t]) =>
+          btn(t, () => { mode = m; feedback = null; render(); }, mode === m ? 'on' : '')));
+      const n = A.pool().length, weak = weakPool();
+      weak.retry = true;
+      const varyBox = el('input', { type: 'checkbox', checked: vary, onchange: (e) => {
+        vary = e.target.checked;
+        try { localStorage.setItem('atlas.quiz.vary', vary ? '1' : '0'); } catch { /* private mode */ }
+      } });
+      bar.append(
+        el('div', { className: 'qhead' }, el('strong', { textContent: 'Quiz' }), seg, btn('Close', close)),
+        el('p', { className: 'qprompt' }, mode === 'name'
+          ? 'A structure is highlighted — pick its name.' : 'A name is shown — tap that structure.'),
+        el('p', { className: 'qsub' }, `Pool: ${n} visible structures in systems set to On. Narrow it with Off / Hide / Isolate, or tap a group in a structure's path.`),
+        mode === 'name' ? el('label', { className: 'qcheck' }, varyBox, 'Vary viewpoint') : null,
+        fb,
+        el('div', { className: 'qactions' },
+          btn(`Weak spots (${weak.length})`, () => start(weak)),
+          btn('Start', () => start(A.pool()), 'primary')));
+      return;
+    }
+
+    if (state === 'summary') {
+      const list = el('ul', { className: 'qmissed' }, ...missedZids().map((z) =>
+        el('li', {}, btn(A.label(z), () => A.showStructure(z)))));
+      bar.append(
+        head(el('strong', { textContent: 'Round finished' })),
+        el('p', { className: 'qprompt' }, `Score: ${right} / ${asked}` + (missed.length ? ` — missed ${missed.length}:` : ' — nothing missed.')),
+        missed.length ? list : null,
+        fb,
+        el('div', { className: 'qactions' },
+          missed.length ? btn('Retry missed', retryMissed, 'primary') : null,
+          btn('New round', () => { feedback = null; state = 'setup'; render(); }),
+          btn('Close', close)));
+      return;
+    }
+
+    // ask / answered
+    const answered = state === 'answered';
+    const nextBtn = answered ? btn(queue.length ? 'Next' : 'Finish', next, 'primary') : null;
+    if (mode === 'name') {
+      const grid = el('div', { className: 'qopts' }, ...options.map((name) => {
+        let cls = '';
+        if (answered && name === S[cur].n) cls = 'right';
+        else if (answered && name === chosen) cls = 'wrong';
+        const b = btn(name, () => answerName(name), cls);
+        b.disabled = answered;
+        return b;
+      }));
+      bar.append(head(el('span', { className: 'qprompt', textContent: 'Name the highlighted structure' }), btn('End', end)), grid,
+        el('div', { className: 'qfoot' }, fb, nextBtn));
+    } else {
+      if (!answered) fb.textContent = 'Tap it in 3D. Rotate and zoom as needed.';
+      bar.append(head(el('span', { className: 'qprompt' }, 'Find: ', el('strong', { textContent: A.label(cur) })), btn('End', end)),
+        el('div', { className: 'qfoot' }, fb, answered ? nextBtn : btn('Show me', showMe)));
+    }
+  }
+
+  return {
+    open, close, tap,
+    get active() { return state !== 'closed'; },
+    get asking() { return state === 'ask' || state === 'answered'; },        // hide names, block selection
+    get capturesTaps() { return state === 'ask' && mode === 'find'; },
+    get hidesDescription() { return state === 'ask' && mode === 'name'; },
+    // test hooks
+    get state() { return state; }, get mode() { return mode; }, set mode(m) { mode = m; render(); },
+    get current() { return cur; }, get options() { return options; }, get missed() { return missedZids(); },
+    get score() { return { right, asked }; }, start, answerName, showMe, end, retryMissed, next,
+  };
+}

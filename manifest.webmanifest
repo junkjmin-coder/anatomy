@@ -1,0 +1,15 @@
+{
+  "name": "Anatomy atlas",
+  "short_name": "Anatomy",
+  "description": "Interactive 3D anatomy atlas with quiz, slicing and notes.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1c1f23",
+  "theme_color": "#1c1f23",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

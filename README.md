@@ -10,6 +10,27 @@ Static site, no build step, works offline.
 
 Opening index.html directly (file://) does not work — browsers block module/GLB loading there.
 
+## Features
+
+- **Quiz** (toolbar): *Name it* (pick the name of the highlighted structure, 4 choices) or *Find it* (tap the named
+  structure). The pool is whatever is visible in systems set to On, so narrow it with Off / Hide / Isolate or by
+  tapping a group in a structure's path (e.g. "Bones of cranium"). Right/wrong counts per structure are kept on the
+  device; *Weak spots* asks only structures missed more often than answered right.
+- **Slice** (toolbar): axial / coronal / sagittal clipping plane with a position slider and Flip.
+- **Ghost opacity**: a slider appears under a system set to Ghost.
+- **Scenes** (toolbar): save / restore systems, hidden structures, isolation, slice and camera. Also lists your
+  notes and has **Export / Import** (one JSON file) to move notes, scenes and quiz stats between devices.
+- **My notes** in the info card, saved on the device. Notes, scenes and stats are keyed by
+  `system|name|side`, not by zid, so they survive model re-exports.
+- **Origins & insertions**: a muscle's info card lists its attachments; "Attachments" shows them on the bones.
+- **Description** (Wikipedia text via Z-Anatomy) in the info card, and "Search in descriptions" under the search box.
+- **Install on iPhone / iPad**: open the site in Safari → Share → Add to Home Screen. After one online visit it
+  also works offline (service worker, network-first, so updates are picked up whenever online).
+  Needs https (e.g. GitHub Pages) or localhost.
+
+`__atlas.focus(zid)` waits for the structure's system to load (it used to do nothing for a system still loading).
+Without `fit = true` it only re-centres and keeps the zoom.
+
 ## Rebuild the models (optional)
 
     pip install bpy
