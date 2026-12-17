@@ -96,7 +96,14 @@ function refreshMaterials(zid) {
 }
 
 function applyVisibility() {
-  for (const [zid, node] of nodeOf) node.visible = isVisible(zid);
+  let patches = false;   // any origin/insertion patch on screen in its own colours (Ghost draws them all in one colour)
+  for (const [zid, node] of nodeOf) {
+    node.visible = isVisible(zid);
+    if (node.visible && manifest.structures[zid].s === 'attachments') patches = true;
+  }
+  patches &&= systems.get('attachments').mode === 'on';
+  $('legend').hidden = !patches || !$('info').hidden;   // the card has its own copy (an open card covers this corner)
+  $('infoLegend').hidden = !patches;
   for (const s of systems.values()) if (s.root) s.root.visible = s.mode !== 'off';
   if (selected !== null && !pickable(selected)) select(null);
   if (hovered !== null && !pickable(hovered)) setHover(null);
@@ -155,7 +162,6 @@ function setMode(sys, mode) {
   sys.mode = mode;
   for (const b of sys.row.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.mode === mode);
   sys.row.querySelector('.ghostRow').hidden = mode !== 'ghost';
-  if (sys.def.id === 'attachments') $('legend').hidden = mode === 'off';
   if (mode !== 'off' && !sys.root) ensureLoaded(sys).catch(() => {});
   if (sys.root) for (const [zid, list] of meshesOf) if (list[0].userData.sys === sys.def.id) refreshMaterials(zid);
   applyVisibility();
@@ -320,6 +326,7 @@ function showDescription(zid) {
 }
 
 function select(zid) {
+  if (attView && !attView.set.has(zid)) endAttachments();
   $('desc').hidden = true;
   const prev = selected;
   selected = zid;
@@ -327,6 +334,7 @@ function select(zid) {
   if (zid !== null) refreshMaterials(zid);
   const info = $('info');
   info.hidden = zid === null;
+  $('legend').hidden = $('infoLegend').hidden || !info.hidden;
   if (zid !== null) {
     const s = manifest.structures[zid], sys = systems.get(s.s);
     $('infoName').textContent = s.n;
@@ -518,15 +526,31 @@ function isolateGroup(path, depth) {
   applyVisibility();
   status(`Showing only ${path[depth]} (${set.size})`);
 }
-// Muscle + its origin/insertion patches, isolated, with the skeleton as (at least) ghost context.
+// Muscle + its origin/insertion patches, isolated, with the skeleton as ghost context.
+// What the view changed, so leaving it (Show all, deselect, selecting something else, quiz) puts it back.
+let attView = null;   // null | { set, att: previous mode, bones: previous mode }
+function endAttachments() {
+  if (!attView) return;
+  const v = attView;
+  attView = null;
+  if (isolated === v.set) isolated = null;
+  const attSys = systems.get('attachments'), bones = systems.get('skeleton');
+  if (attSys.mode === 'on') setMode(attSys, v.att);       // unless the student changed it by hand meanwhile
+  if (bones.mode === 'ghost') setMode(bones, v.bones);
+  if (selected !== null) refreshMaterials(selected);
+  applyVisibility();
+}
 async function showAttachments(zid) {
   const att = attachmentsOf(zid);
   if (!att.length) return;
   const attSys = systems.get('attachments'), bones = systems.get('skeleton');
+  const prev = attView ? { att: attView.att, bones: attView.bones } : { att: attSys.mode, bones: bones.mode };
   if (attSys.mode !== 'on') setMode(attSys, 'on');
-  if (bones.mode === 'off') setMode(bones, 'ghost');
+  if (bones.mode !== 'ghost') setMode(bones, 'ghost');   // On bones would be hidden by the isolation below
   isolated = new Set([zid, ...att]);
+  attView = { set: isolated, ...prev };
   for (const z of isolated) hidden.delete(z);
+  refreshMaterials(zid);
   applyVisibility();
   try { await ensureLoaded(attSys); } catch { return status('Could not load origins & insertions'); }
   box.makeEmpty();
@@ -535,7 +559,7 @@ async function showAttachments(zid) {
   flyTo(sphere.radius);
 }
 $('actAttach').onclick = () => selected !== null && showAttachments(selected);
-$('showAll').onclick = () => { hidden.clear(); isolated = null; applyVisibility(); };
+$('showAll').onclick = () => { endAttachments(); hidden.clear(); isolated = null; applyVisibility(); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.activeElement !== $('search')) select(null); });
 $('panelToggle').onclick = () => {
   const open = $('panel').classList.toggle('open');
@@ -617,6 +641,7 @@ function captureScene(name) {
   };
 }
 async function restoreScene(sc) {
+  attView = null;   // the scene sets every mode itself
   if (quiz.active) quiz.close();
   for (const [id, st] of Object.entries(sc.systems)) {
     const sys = systems.get(id);
