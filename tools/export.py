@@ -40,6 +40,7 @@ SYSTEMS = [
     ("nerves",   "Nerves",               "#f2cf2a", True,  80_000),
     ("sense",    "Sense organs",         "#c9a27e", False, 40_000),
     ("organs",   "Organs",               "#d4876a", False, 90_000),
+    ("attachments", "Muscle origins & insertions", "#d94a4a", False, 60_000),
 ]
 SYS_IDS = [s[0] for s in SYSTEMS]
 
@@ -51,6 +52,7 @@ COLLECTIONS = {
     "6: Lymphoid organs": "lymph",
     "7: Nervous system & Sense organs": None,  # split by hierarchy
     "8: Visceral systems": "organs",
+    "2: Muscular insertions": "attachments",
 }
 
 # Objects under these groups get a higher share of the triangle budget.
@@ -106,6 +108,9 @@ GANGLION_COLOUR = "#d4a017"
 
 SUFFIX_RE = re.compile(r"\.([a-z])$")
 SKIP_SUFFIXES = {"g", "j", "t", "i", "s"}
+# muscle attachment areas: "<muscle>.o2r" = origin no. 2, right; ".el" = insertion ("end"), left
+ATTACH_RE = re.compile(r"\.([oe])(\d*)([lr])$")
+ATTACH_COLOUR = {"origin": "#d94a4a", "insertion": "#3b7dd8"}
 
 
 def log(*a):
@@ -390,10 +395,16 @@ def main(blend):
             n = strip(o.name)
             if not n.strip("?"):  # name lost in the source file (shows as '????????')
                 n = f"Unnamed branch of {path[-1]}"
-            entries.append(dict(obj=o, s=sid, n=n,
-                                side={"l": "L", "r": "R"}.get(sfx, ""),
-                                path=path, w=w, curve=o.type == "CURVE",
-                                c=colour_for(sid, o), note=o.get("note")))
+            e = dict(obj=o, s=sid, n=n, side={"l": "L", "r": "R"}.get(sfx, ""),
+                     path=path, w=w, curve=o.type == "CURVE",
+                     c=colour_for(sid, o), note=o.get("note"))
+            m = ATTACH_RE.search(o.name) if sid == "attachments" else None
+            if m:  # path already ends with the bone it sits on (the object's parent)
+                kind = "origin" if m.group(1) == "o" else "insertion"
+                muscle = ATTACH_RE.sub("", o.name).strip()
+                e.update(n=f"{muscle}: {kind}" + (f" {m.group(2)}" if m.group(2) else ""),
+                         side=m.group(3).upper(), c=ATTACH_COLOUR[kind], kind=kind, of=muscle)
+            entries.append(e)
     entries.sort(key=lambda e: (SYS_IDS.index(e["s"]), e["n"].lower(), e["side"], e["obj"].name))
     log(f"{len(entries)} candidate structures")
 
@@ -481,8 +492,9 @@ def main(blend):
         export_cols[sid] = c
     for zid, e in enumerate(entries):
         st = {"s": e["s"], "n": e["n"], "side": e["side"], "path": e["path"]}
-        if e["note"]:
-            st["note"] = e["note"]
+        for k in ("note", "kind", "of"):
+            if e.get(k):
+                st[k] = e[k]
         structures.append(st)
         label = e["n"] + (" " + e["side"] if e["side"] else "")
         e["mesh"].name = f"{label}#{zid}"
