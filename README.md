@@ -27,7 +27,8 @@ Data format: see CONTRACT.md.
 
 ## Known gaps (from the source data)
 
-- No phrenic nerve mesh; cranial dura/arachnoid have no geometry; no single "Spinal cord" mesh
-  (white matter + horns instead).
-- "Lateral temporomandibular ligament" L/R labels are swapped in the source.
+- Phrenic nerve: not in Z-Anatomy or BodyParts3D. `tools/export.py` builds an **approximate** one
+  from landmarks; the viewer marks it with a warning.
+- Cranial dura/arachnoid have no geometry (only falx, tentorium and spinal dura exist).
+- No single "Spinal cord" mesh; it is "White matter of spinal cord" + anterior/posterior horns.
 - Names in parentheses, e.g. "(Adductor minimus)", are anatomical variants.

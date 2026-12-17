@@ -21,6 +21,7 @@ import time
 
 import bpy
 import mathutils
+import mathutils.bvhtree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS = os.path.join(ROOT, "models")
@@ -220,6 +221,80 @@ def solve_ratio(items, budget):
     return lo
 
 
+# --------------------------------------------------------------------------- gap filling
+PHRENIC_NOTE = ("Approximate course, placed by script from landmarks (anterior surface of scalenus "
+                "anterior, then the lateral border of the great vessels and heart, down to the "
+                "diaphragm). Not in the Z-Anatomy source.")
+
+
+def add_phrenic(coll):
+    """Z-Anatomy has no phrenic nerve. Build one per side as a bevelled curve from landmarks.
+    Blender coords: +X = patient's left, -Y = anterior, Z up."""
+    dg = bpy.context.evaluated_depsgraph_get()
+
+    def verts(name):
+        eo = bpy.data.objects[name].evaluated_get(dg)
+        return [eo.matrix_world @ v.co for v in eo.to_mesh().vertices]
+
+    def bvh(name):
+        vs = verts(name)
+        eo = bpy.data.objects[name].evaluated_get(dg)
+        polys = [tuple(p.vertices) for p in eo.to_mesh().polygons]
+        return mathutils.bvhtree.BVHTree.FromPolygons(vs, polys)
+
+    dia = bvh("Diaphragm")
+    template = bpy.data.objects["Accessory nerve (XI).r"].data
+    parent = bpy.data.objects["Cervical plexus.g"]
+    for side, sx, med in (("l", 1, ["Aortic arch", "Pulmonary trunk", "Left atrium", "Left ventricle"]),
+                          ("r", -1, ["Right brachiocephalic vein", "Superior vena cava", "Right atrium"])):
+        pts = [mathutils.Vector((sx * 0.029, 0.012, 1.498))]          # C4 root at the transverse process
+        # neck: obliquely across the front of scalenus anterior, lateral border -> medial border
+        sc_name = f"Scalenus anterior muscle.{side}"
+        sc, scv = bvh(sc_name), verts(sc_name)
+        for i, z in enumerate((1.482, 1.465, 1.448, 1.432, 1.418)):
+            slab = [abs(v.x) for v in scv if abs(v.z - z) < 0.006]
+            t = 0.25 + 0.5 * i / 4
+            x = sx * (max(slab) - t * (max(slab) - min(slab)))
+            hit = sc.ray_cast(mathutils.Vector((x, -0.2, z)), mathutils.Vector((0, 1, 0)))[0]
+            if hit:
+                pts.append(hit + mathutils.Vector((0, -0.0015, 0)))
+        # thorax: lateral-most surface of the mediastinal structures, anterior to the lung root
+        mv = [v for n in med for v in verts(n) if v.y < 0.0]
+        raw = []
+        z = 1.395
+        while z > 1.15:
+            slab = [v for v in mv if abs(v.z - z) < 0.005]
+            if slab:
+                ext = max(sx * v.x for v in slab)
+                near = [v for v in slab if ext - sx * v.x < 0.004]
+                p = mathutils.Vector((sx * (ext + 0.002), sum(v.y for v in near) / len(near), z))
+                d = dia.ray_cast(mathutils.Vector((p.x, p.y, 2.0)), mathutils.Vector((0, 0, -1)))[0]
+                if d and d.z > z - 0.004:                               # reached the diaphragm
+                    raw.append(d)
+                    break
+                raw.append(p)
+            z -= 0.008
+        for i, p in enumerate(raw):                                     # 3-point smoothing
+            a, b = raw[max(i - 1, 0)], raw[min(i + 1, len(raw) - 1)]
+            pts.append(p if i in (0, len(raw) - 1) else (a + p * 2 + b) / 4)
+
+        cu = bpy.data.curves.new(f"Phrenic nerve.{side}", "CURVE")
+        cu.dimensions, cu.bevel_depth, cu.bevel_mode = "3D", template.bevel_depth, "ROUND"
+        cu.materials.append(template.materials[0])
+        sp = cu.splines.new("BEZIER")
+        sp.bezier_points.add(len(pts) - 1)
+        for bp, p in zip(sp.bezier_points, pts):
+            bp.co, bp.radius = p, 1.8                                   # ~0.9 mm tube radius
+            bp.handle_left_type = bp.handle_right_type = "AUTO"
+        o = bpy.data.objects.new(f"Phrenic nerve.{side}", cu)
+        coll.objects.link(o)
+        o.parent = parent
+        o.matrix_parent_inverse = parent.matrix_world.inverted()
+        o["note"] = PHRENIC_NOTE
+    bpy.context.view_layer.update()
+
+
+
 # --------------------------------------------------------------------------- Draco
 DRACO_POS_BITS = 14
 DRACO_NORMAL_BITS = 8
@@ -286,6 +361,7 @@ def main(blend):
     bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False, use_scripts=False)
     scene = bpy.context.scene
     top = {c.name: c for c in scene.collection.children}
+    add_phrenic(top["7: Nervous system & Sense organs"])
 
     # 1. collect real structures ------------------------------------------------
     entries = []
@@ -317,7 +393,7 @@ def main(blend):
             entries.append(dict(obj=o, s=sid, n=n,
                                 side={"l": "L", "r": "R"}.get(sfx, ""),
                                 path=path, w=w, curve=o.type == "CURVE",
-                                c=colour_for(sid, o)))
+                                c=colour_for(sid, o), note=o.get("note")))
     entries.sort(key=lambda e: (SYS_IDS.index(e["s"]), e["n"].lower(), e["side"], e["obj"].name))
     log(f"{len(entries)} candidate structures")
 
@@ -341,6 +417,10 @@ def main(blend):
                 bpy.data.meshes.remove(me)
             continue
         clean_mesh(me, eo.matrix_world.copy())
+        # the source mislabels a few sides (e.g. Lateral temporomandibular ligament); +X is left
+        xs = [v.co.x for v in me.vertices]
+        if (e["side"] == "L" and max(xs) < 0) or (e["side"] == "R" and min(xs) > 0):
+            e["side"] = "R" if e["side"] == "L" else "L"
         e["raw"] = tri_count(me)
         e["mesh"] = me
         kept.append(e)
@@ -401,6 +481,8 @@ def main(blend):
         export_cols[sid] = c
     for zid, e in enumerate(entries):
         st = {"s": e["s"], "n": e["n"], "side": e["side"], "path": e["path"]}
+        if e["note"]:
+            st["note"] = e["note"]
         structures.append(st)
         label = e["n"] + (" " + e["side"] if e["side"] else "")
         e["mesh"].name = f"{label}#{zid}"

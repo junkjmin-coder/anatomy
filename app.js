@@ -252,6 +252,8 @@ function select(zid) {
     sw.style.cssText = `display:inline-block;vertical-align:-1px;margin-right:5px;background:${sys.def.color}`;
     $('infoMeta').append(sw, sys.def.name);
     $('infoPath').textContent = (s.path || []).join(' › ');
+    $('infoNote').hidden = !s.note;
+    $('infoNote').textContent = s.note ? '⚠ ' + s.note : '';
   }
   requestRender();
 }
