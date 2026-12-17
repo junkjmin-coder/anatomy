@@ -6,7 +6,7 @@
 {
   "systems": [
     {"id": "skeleton", "name": "Bones", "file": "models/skeleton.glb",
-     "color": "#e6dcc3", "default": true, "count": 277}
+     "color": "#e6dcc3", "default": true, "count": 277, "bytes": 1222596}
   ],
   "structures": [
     {"s": "skeleton", "n": "Femur", "side": "R",
@@ -20,6 +20,9 @@
   Node names are NOT reliable (three.js sanitizes them); always use zid.
 - `n` = display name without the side suffix; `side` = "L" | "R" | "" .
 - `path` = ancestor group names, root first, without the `.g` suffix.
+- `bytes` (optional) = size of the GLB file; the systems panel shows it as the download size until the
+  system is loaded. `tools/export.py` writes it; `python3 tools/add_bytes.py` adds/refreshes it in an existing
+  manifest.json without re-exporting (run it after replacing a GLB). Missing = no size shown.
 - System ids, in this order: skeleton, joints, muscles, arteries, veins, heart, lymph,
   cns (brain + spinal cord + meninges), nerves (peripheral + autonomic), sense (eye, ear ...), organs.
   `default: true` only for skeleton, cns, nerves.

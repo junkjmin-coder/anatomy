@@ -125,6 +125,9 @@ const pickable = (zid) => systems.get(manifest.structures[zid].s).mode === 'on' 
 function ensureLoaded(sys) {
   if (sys.loading) return sys.loading;
   sys.row.classList.add('loading');
+  sys.row.classList.remove('error');
+  sys.row.setAttribute('aria-busy', true);
+  sys.row.querySelector('.dl').textContent = 'Loading…';
   sys.loading = loader.loadAsync(sys.def.file).then((gltf) => {
     const root = gltf.scene;
     sys.ghostMat = new THREE.MeshStandardMaterial({ color: sys.def.color, transparent: true, opacity: sys.ghostOpacity,
@@ -150,12 +153,16 @@ function ensureLoaded(sys) {
     scene.add(root);
     for (const zid of meshesOf.keys()) if (manifest.structures[zid].s === sys.def.id) refreshMaterials(zid);
     sys.row.classList.remove('loading');
+    sys.row.removeAttribute('aria-busy');
+    sys.row.querySelector('.dl').hidden = true;
     applyVisibility();
     if (slice) updateSliceRange();
     return sys;
   }).catch((err) => {
     console.warn('failed to load', sys.def.file, err);
     sys.row.classList.remove('loading');
+    sys.row.removeAttribute('aria-busy');
+    sys.row.querySelector('.dl').textContent = '⚠ failed — tap On to retry';
     sys.row.classList.add('error');
     sys.row.title = `Could not load ${sys.def.file}`;
     sys.loading = null;
@@ -165,9 +172,16 @@ function ensureLoaded(sys) {
   return sys.loading;
 }
 
+// exactly one of On / Ghost / Off is pressed, always (also for systems that start Off)
+function paintMode(sys) {
+  for (const b of sys.row.querySelectorAll('.seg button')) {
+    b.classList.toggle('on', b.dataset.mode === sys.mode);
+    b.setAttribute('aria-pressed', b.dataset.mode === sys.mode);
+  }
+}
 function setMode(sys, mode) {
   sys.mode = mode;
-  for (const b of sys.row.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.mode === mode);
+  paintMode(sys);
   sys.row.querySelector('.ghostRow').hidden = mode !== 'ghost';
   if (mode !== 'off' && !sys.root) ensureLoaded(sys).catch(() => {});
   if (sys.root) for (const [zid, list] of meshesOf) if (list[0].userData.sys === sys.def.id) refreshMaterials(zid);
@@ -179,15 +193,21 @@ function buildSystems() {
   const ul = $('systems');
   for (const def of manifest.systems) {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="swatch"></span><span class="name"></span><span class="count"></span><span class="spin"></span>
-      <span class="seg"><button data-mode="on">On</button><button data-mode="ghost">Ghost</button><button data-mode="off">Off</button></span>
+    li.innerHTML = `<span class="swatch"></span><span class="name"></span><span class="count"></span><span class="dl"></span><span class="spin"></span>
+      <span class="seg" role="group"><button data-mode="on">On</button><button data-mode="ghost">Ghost</button><button data-mode="off">Off</button></span>
       <label class="ghostRow" hidden>Opacity <input type="range" min="5" max="90" step="1"><output></output></label>`;
     li.querySelector('.swatch').style.background = def.color;
     li.querySelector('.name').textContent = def.name;
     li.querySelector('.count').textContent = def.count;
+    li.querySelector('.seg').setAttribute('aria-label', `${def.name}: visibility`);
+    // not downloaded yet: show the size (manifest "bytes", optional) until the model is loaded
+    const dl = li.querySelector('.dl');
+    dl.textContent = def.bytes ? `⤓ ${(def.bytes / 1048576).toFixed(1)} MB` : '⤓';
+    dl.title = 'Not downloaded yet';
     li.dataset.sys = def.id;
     const sys = { def, mode: 'off', ghostOpacity: GHOST_OPACITY, root: null, loading: null, ghostMat: null, row: li };
     systems.set(def.id, sys);
+    paintMode(sys);
     li.querySelector('.seg').addEventListener('click', (e) => { if (e.target.dataset.mode) setMode(sys, e.target.dataset.mode); });
     li.querySelector('.ghostRow input').addEventListener('input', (e) => setGhostOpacity(sys, e.target.value / 100));
     setGhostOpacity(sys, GHOST_OPACITY);
