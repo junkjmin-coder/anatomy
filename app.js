@@ -52,11 +52,17 @@ function baseMaterial(color) {
   return matCache.get(color);
 }
 const hoverMat = new THREE.MeshStandardMaterial({ color: '#9fe3ff', emissive: '#1d4d66', roughness: 0.5 });
-const selMat = new THREE.MeshStandardMaterial({ color: '#36b3ff', emissive: '#0b4f86', roughness: 0.45 });
+// Selection: spring green, chosen to stay apart from the origin red / insertion blue patches, the quiz orange,
+// the pale-cyan hover and the system colours (bone ivory, muscle red, nerve yellow), also for red-green colour
+// blindness (it is much lighter than the patches). Blue was confused with the insertion patches.
+const selMat = new THREE.MeshStandardMaterial({ color: '#39ff88', emissive: '#0a5c2a', roughness: 0.45 });
+// the selected muscle in the Attachments view: see-through, so it does not hide its own patches
+const selSeeMat = new THREE.MeshStandardMaterial({ color: '#39ff88', emissive: '#0a5c2a', roughness: 0.45,
+  transparent: true, opacity: 0.35, depthWrite: false });
 const quizMat = new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#7a3d00', roughness: 0.45 });
 // drawn on top of everything, so a quiz target inside other structures still shows as a faint silhouette
 const xrayMat = new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
-const allMaterials = () => [...matCache.values(), hoverMat, selMat, quizMat,
+const allMaterials = () => [...matCache.values(), hoverMat, selMat, selSeeMat, quizMat,
   ...[...systems.values()].map((s) => s.ghostMat).filter(Boolean)];
 function setSide(next) {
   if (next === side) return;
@@ -91,7 +97,8 @@ function refreshMaterials(zid) {
   for (const m of meshesOf.get(zid) || []) {
     const sys = systems.get(m.userData.sys);
     m.material = sys.mode === 'ghost' ? sys.ghostMat
-      : zid === selected ? selMat : zid === marked ? quizMat : zid === hovered ? hoverMat : m.userData.baseMat;
+      : zid === selected ? (attView?.set.has(zid) && m.userData.sys === 'muscles' ? selSeeMat : selMat)
+      : zid === marked ? quizMat : zid === hovered ? hoverMat : m.userData.baseMat;
   }
 }
 
