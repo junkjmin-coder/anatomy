@@ -198,3 +198,18 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
   .searchDesc .long { display: none; }
   #results { top: 50px; }
 }
+
+/* ---------- quiz topics ---------- */
+.qscope { margin-top: 6px; }
+.qtopics { max-height: 42vh; overflow-y: auto; margin-top: 4px; }
+.qlabel { font-size: 12px; color: #9aa3ad; margin: 8px 0 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips .chip { min-height: 32px; padding: 0 10px; font-size: 12px; border-radius: 16px; }
+.qgroup { margin-top: 8px; width: 100%; min-height: 36px; font: inherit; font-size: 13px; color: inherit; background: #15181b;
+  border: 1px solid #3c434c; border-radius: 6px; padding: 0 8px; }
+.qcount { font-weight: 600; color: #c9d0d7 !important; }
+@media (max-width: 700px) {
+  .chips .chip, .qgroup { min-height: 40px; }
+  .qgroup { font-size: 16px; }
+}
+#quiz.setup .qfb:empty, #quiz.summary .qfb:empty { min-height: 0; margin: 0; }

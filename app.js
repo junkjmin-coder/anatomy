@@ -237,6 +237,7 @@ let viewDy = 0;
 function updateViewOffset() {
   const { top, bottom } = obstruction();
   viewDy = Math.round((bottom - top) / 2);
+  $('status').style.bottom = bottom ? `${bottom + 8}px` : '';   // keep messages off the quiz bar
   $('showAll').style.top = phone() ? `${top}px` : '';
   if (viewDy) camera.setViewOffset(innerWidth, innerHeight, 0, viewDy, innerWidth, innerHeight);
   else camera.clearViewOffset();
@@ -841,10 +842,27 @@ async function start() {
     mark,
     frame: (zid, vary) => focus(zid, true, true, vary),
     stats: store.stats, recordAnswer: store.recordAnswer,
-    framePool() {
+    framePool(zids) {   // zids: the topic's structures, or null = everything pickable
       box.makeEmpty();
-      for (const [zid, node] of nodeOf) if (pickable(zid)) box.expandByObject(node);
+      for (const [zid, node] of nodeOf) if (pickable(zid) && (!zids || zids.has(zid))) box.expandByObject(node);
       frameBox(box, true);
+    },
+    systemDefs: manifest.systems,
+    status,
+    // Quiz topics: turn the topic's systems On (and wait for them), unhide its structures and drop an
+    // isolation that would hide some. Returns a short description of what changed ('' = nothing).
+    async prepareTopics(zids, sysIds) {
+      const turned = sysIds.map((id) => systems.get(id)).filter((sys) => sys.mode !== 'on');
+      for (const sys of turned) setMode(sys, 'on');
+      let unhidden = 0;
+      for (const z of zids) if (hidden.delete(z)) unhidden++;
+      const unIsolate = isolated !== null && zids.some((z) => !isolated.has(z));
+      if (unIsolate) isolated = null;
+      applyVisibility();
+      await Promise.allSettled(turned.map((sys) => sys.loading));
+      return [turned.length && `turned on ${turned.map((sys) => sys.def.name).join(', ')}`,
+        unhidden && `showed ${unhidden} hidden structure${unhidden === 1 ? '' : 's'}`,
+        unIsolate && 'ended Isolate'].filter(Boolean).join(', ');
     },
     showStructure,
     async makeVisible(zids) {

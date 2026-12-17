@@ -16,6 +16,9 @@ Opening index.html directly (file://) does not work — browsers block module/GL
   structure). The pool is whatever is visible in systems set to On, so narrow it with Off / Hide / Isolate or by
   tapping a group in a structure's path (e.g. "Bones of cranium"). Right/wrong counts per structure are kept on the
   device; *Weak spots* asks only structures missed more often than answered right.
+  *Choose topics* instead of *Current view*: pick systems and regions (Head, Neck, Trunk, Upper limb, Lower limb;
+  none = all) and optionally a group (e.g. "Cranial nerves"); the live count shows the pool size. Starting turns the
+  chosen systems On and undoes Hide / Isolate that would hide them. The last choice is remembered on the device.
 - **Slice** (toolbar): axial / coronal / sagittal clipping plane with a position slider and Flip.
 - **Ghost opacity**: a slider appears under a system set to Ghost.
 - **Scenes** (toolbar): save / restore systems, hidden structures, isolation, slice and camera. Also lists your

@@ -106,6 +106,19 @@ MAT_COLOURS = {
 }
 GANGLION_COLOUR = "#d4a017"
 
+# Body regions, from the "Main divisions" collections each object is linked to in the source.
+REGIONS = {"Head": "Head", "Neck": "Neck", "Thorax": "Thorax", "Abdomen": "Abdomen",
+           "Pelvis": "Pelvis", "Back": "Back", "Trunk": "Trunk",
+           "Left upper limb": "Upper limb", "Right upper limb": "Upper limb",
+           "Left lower limb": "Lower limb", "Right lower limb": "Lower limb"}
+REGION_ORDER = ["Head", "Neck", "Trunk", "Thorax", "Abdomen", "Pelvis", "Back", "Upper limb", "Lower limb"]
+
+
+def regions_of(o):
+    found = {REGIONS[c.name] for c in o.users_collection if c.name in REGIONS}
+    return [r for r in REGION_ORDER if r in found]
+
+
 SUFFIX_RE = re.compile(r"\.([a-z])$")
 SKIP_SUFFIXES = {"g", "j", "t", "i", "s"}
 # muscle attachment areas: "<muscle>.o2r" = origin no. 2, right; ".el" = insertion ("end"), left
@@ -296,6 +309,8 @@ def add_phrenic(coll):
         o.parent = parent
         o.matrix_parent_inverse = parent.matrix_world.inverted()
         o["note"] = PHRENIC_NOTE
+        for region in ("Neck", "Trunk"):
+            bpy.data.collections[region].objects.link(o)
     bpy.context.view_layer.update()
 
 
@@ -397,7 +412,9 @@ def main(blend):
                 n = f"Unnamed branch of {path[-1]}"
             e = dict(obj=o, s=sid, n=n, side={"l": "L", "r": "R"}.get(sfx, ""),
                      path=path, w=w, curve=o.type == "CURVE",
-                     c=colour_for(sid, o), note=o.get("note"))
+                     c=colour_for(sid, o), note=o.get("note"),
+                     # attachment areas carry no region of their own: use the bone they sit on
+                     r=regions_of(o) or (regions_of(o.parent) if sid == "attachments" and o.parent else []))
             m = ATTACH_RE.search(o.name) if sid == "attachments" else None
             if m:  # path already ends with the bone it sits on (the object's parent)
                 kind = "origin" if m.group(1) == "o" else "insertion"
@@ -492,7 +509,7 @@ def main(blend):
         export_cols[sid] = c
     for zid, e in enumerate(entries):
         st = {"s": e["s"], "n": e["n"], "side": e["side"], "path": e["path"]}
-        for k in ("note", "kind", "of"):
+        for k in ("note", "kind", "of", "r"):
             if e.get(k):
                 st[k] = e[k]
         structures.append(st)
