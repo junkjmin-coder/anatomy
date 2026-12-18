@@ -22,7 +22,7 @@
 - `path` = ancestor group names, root first, without the `.g` suffix.
 - System ids, in this order: skeleton, joints, muscles, arteries, veins, heart, lymph,
   cns (brain + spinal cord + meninges), nerves (peripheral + autonomic), sense (eye, ear ...), organs.
-  `default: true` only for skeleton, cns, nerves.
+  `default: true` only for skeleton, nerves (Brain & spinal cord is Off by default: it sits inside the skull).
 - GLBs are Draco-compressed, Y-up (glTF standard), units = metres, body ~1.7 m tall, feet near y=0.
 - Mesh vertex colours are not used; the viewer colours by system `color` unless a node has
   extras `{"c": "#rrggbb"}`.
