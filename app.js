@@ -290,7 +290,7 @@ function saveViewSoon() {
 function writeView(now = false) {
   clearTimeout(viewTimer);
   if (!viewReady || viewHold || quiz.active || attView || restoring) return;
-  if (tween && !now) return saveViewSoon();   // save where the camera ends up
+  if ((tween || downs.size) && !now) return saveViewSoon();   // save where the camera ends up, never mid-gesture
   try {
     store.saveView({ systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: s.wanted || userMode(id), ghost: s.ghostOpacity }])),
       cam: camera.position.toArray(), target: controls.target.toArray() });
