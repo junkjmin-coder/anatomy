@@ -423,13 +423,13 @@ function flyOffset(offset) {
 // keeps the systems in front of the point; a point on the cut-away side of a slice is never visible.
 const EXPOSED = 0.35, RAYS = 16, TRIES = 4;   // 0.35 = 6 of 16 rays: margin over the 30 % goal for sampling noise
 const tmpDir = new THREE.Vector3();
-function samplePoints(zid, n) {
+function samplePoints(zid, n, phase = 0.5) {   // phase: a second set uses other vertices
   const meshes = meshesOf.get(zid) || [], out = [];
   const total = meshes.reduce((t, m) => t + m.geometry.attributes.position.count, 0);
   let k = 0, base = 0;
   for (const m of meshes) {
     const pos = m.geometry.attributes.position;
-    for (let i; k < n && (i = Math.floor((k + 0.5) * total / n) - base) < pos.count; k++)
+    for (let i; k < n && (i = Math.floor((k + phase) * total / n) - base) < pos.count; k++)
       out.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
     base += pos.count;
   }
@@ -460,40 +460,72 @@ function setAutoGhost(ids) {
   for (const id of ids) { const sys = systems.get(id); if (!autoGhost.has(id)) autoGhost.set(id, sys.mode); setMode(sys, 'ghost'); }
   autoGhosting = false;
 }
-// Name it (and reveals): frame the structure with context (reveal: fitted closer) from a direction where >= 35 % of it is exposed:
-// vary = up to TRIES random directions, else the current one. If none is, ghost exactly the systems in front
-// of it from the best direction (its own system only if the others are not enough); the target stays opaque.
+// Name it (and reveals): frame the structure with context from a direction where >= 35 % of it is exposed:
+// vary = up to TRIES random directions, else the current one. Rays go to 16 vertices; a borderline result
+// (35-50 %) is decided on up to 64 (other vertices). If no direction passes, ghost exactly the systems in front
+// of it on 64 rays from the best direction (its own system only if the others are not enough); the target
+// stays opaque.
+// reveal (Find it: Show me / wrong answer): fit the structure itself instead of a context area around it.
 // Returns { dir, exposure, ghosted } or null when a slice cuts away too much of it.
 function quizView(zid, vary, reveal = false) {
   const node = nodeOf.get(zid);
   if (!node) return null;
   box.setFromObject(node).getBoundingSphere(sphere);
-  const dist = Math.max(Math.max(sphere.radius * (reveal ? 1.1 : 2.2), 0.045) / Math.sin(halfFov()) * 1.3, 0.15);
-  const own = manifest.structures[zid].s, pts = samplePoints(zid, RAYS);
-  if (!pts.length) return null;
+  const tb = box.clone(), minDist = Math.max(0.045 / Math.sin(halfFov()) * 1.3, 0.15);
+  const ctxDist = Math.max(Math.max(sphere.radius * 2.2, 0.045) / Math.sin(halfFov()) * 1.3, 0.15);
+  const distFor = (d) => (reveal ? Math.max(fitDistance(tb, d) * 1.15, minDist) : ctxDist);
+  const own = manifest.structures[zid].s, sets = [0.5, 0, 0.25, 0.75].map((ph) => samplePoints(zid, RAYS, ph));
+  if (!sets[0].length) return null;
+  // add sample sets while the answer is borderline: fail below 35 %, pass at >= 50 %, else decide on 64 rays
+  const measure = (eye, ok, rays = []) => {
+    for (const pts of sets.slice(rays.length / RAYS)) {
+      rays = rays.concat(probeRays(zid, eye, pts));
+      const f = share(rays, ok);
+      if (f < EXPOSED || f >= 0.5) break;
+    }
+    return { rays, f: share(rays, ok) };
+  };
   const dirs = vary ? [] : [camera.position.clone().sub(controls.target).normalize()];
   while (dirs.length < (vary ? TRIES : 1)) dirs.push(randomDir());
   let best = null;
   for (const d of dirs) {
-    const rays = probeRays(zid, sphere.center.clone().addScaledVector(d, dist), pts);
-    const free = share(rays, (s) => !s.size);
+    const eye = sphere.center.clone().addScaledVector(d, distFor(d));
+    const { rays, f: free } = measure(eye, (s) => !s.size);
     if (free >= EXPOSED) { best = { d, ghost: [], exposure: free }; break; }
-    const ownFree = share(rays, (s) => !s.has(own)), uncut = share(rays, () => true);
-    const score = ownFree + free / 10;
-    if (!best || score > best.score) best = { d, score, ownFree, uncut, rays };
+    const score = share(rays, (s) => !s.has(own)) + free / 10;
+    if (!best || score > best.score) best = { d, score, eye, rays };
   }
   if (!best.ghost) {
-    const ownToo = best.ownFree < EXPOSED, ghost = new Set();
-    if ((ownToo ? best.uncut : best.ownFree) < EXPOSED) return null;
-    for (const s of best.rays) for (const id of s || []) if (id !== own || ownToo) ghost.add(id);
+    let all = best.rays;   // all 64 rays from the chosen direction
+    for (const pts of sets.slice(all.length / RAYS)) all = all.concat(probeRays(zid, best.eye, pts));
+    const ownFree = share(all, (s) => !s.has(own)), uncut = share(all, () => true);
+    const ownToo = ownFree < EXPOSED, ghost = new Set();
+    if ((ownToo ? uncut : ownFree) < EXPOSED) return null;
+    for (const s of all) for (const id of s || []) if (id !== own || ownToo) ghost.add(id);
     best.ghost = [...ghost];
-    best.exposure = ownToo ? best.uncut : best.ownFree;
+    best.exposure = ownToo ? uncut : ownFree;
   }
   keepMarked = true;
   setAutoGhost(best.ghost);
   refreshMaterials(zid);
-  flyOffset(best.d.clone().multiplyScalar(dist));
+  flyOffset(best.d.clone().multiplyScalar(distFor(best.d)));
   return { dir: best.d.toArray(), exposure: best.exposure, ghosted: best.ghost };
+}
+// distance at which box b, seen along direction d (towards the eye), fills the free part of the screen
+function fitDistance(b, d) {
+  const right = new THREE.Vector3(0, 1, 0).cross(d);
+  if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+  right.normalize();
+  const up = d.clone().cross(right).normalize(), c = b.getCenter(new THREE.Vector3()), p = new THREE.Vector3();
+  let w = 0, h = 0, depth = 0;
+  for (let i = 0; i < 8; i++) {
+    p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c);
+    w = Math.max(w, Math.abs(p.dot(right)));
+    h = Math.max(h, Math.abs(p.dot(up)));
+    depth = Math.max(depth, p.dot(d));
+  }
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), { top, bottom } = obstruction();
+  return Math.max(h / (tanV * (innerHeight - top - bottom) / innerHeight), w / (tanV * camera.aspect)) + depth;
 }
 // Find it: frame the target's surroundings, not the target. Region part = the target's bounding box clipped to
 // the box of the structures of its system tagged only with the hint region (femoral nerve, tagged Trunk + Lower
@@ -543,7 +575,8 @@ function findView(zid, region) {
   // free screen area in NDC: below the phone top bar, above the quiz bar, right of the desktop panel
   const panel = phone() ? null : $('panel').getBoundingClientRect();
   const xMin = panel && panel.width ? 2 * panel.right / innerWidth - 1 : -0.98;
-  const yMax = 1 - 2 * top / innerHeight, yMin = -1 + 2 * bottom / innerHeight;
+  // + 80 px: the question bar grows once the name and hint are shown (long names wrap)
+  const yMax = 1 - 2 * top / innerHeight, yMin = -1 + 2 * (bottom + 80) / innerHeight;
   const cam = camera.clone(), v = new THREE.Vector3();
   for (const d of [[0, 0, 1], [sx, 0, 0], [0, 0, -1], [-sx, 0, 0]].map((a) => new THREE.Vector3(...a))) {
     const w = d.x ? ctx.z : ctx.x, depth = d.x ? ctx.x : ctx.z;
