@@ -36,6 +36,8 @@ self.addEventListener('fetch', (e) => {
     } catch (err) {
       const hit = await caches.match(req) || (req.mode === 'navigate' && await caches.match('./'));
       if (hit) return hit;
+      // build stamp never seen online by this worker: "no stamp" rather than a failed request
+      if (new URL(req.url).pathname.endsWith('/version.json')) return new Response('null', { headers: { 'Content-Type': 'application/json' } });
       throw err;
     }
   })());
