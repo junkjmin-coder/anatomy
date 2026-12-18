@@ -182,14 +182,18 @@ export function createLabels(A) {
     const pillW = phone ? Math.max(100, Math.round((f.right - f.left) * 0.36)) : 210;
     const band = (a, b) => { let t = 0; for (let x = Math.max(x0, a); x < Math.min(x1, b); x++) t += filled[x]; return t / Math.max(1, (b - a) * (y1 - y0)); };
     const fill = { L: band(x0, x0 + Math.round(pillW * K)), R: band(x1 - Math.round(pillW * K), x1) };
-    // phone: pills sit against the screen edges; a structure whose anchor its pill would cover (estimated width)
-    // and that cannot move to an empty other side (see layout) is skipped here, so the cap goes to others
+    // a pill (estimated width) with no room between its anchor and its side's edge goes to the other column if
+    // the pills there would sit over empty background (< 2 % model; close-up of one arm or a cut shoulder) and it
+    // fits there with room for a leader line; on a phone (pills against the screen edges) one that would still
+    // cover its own anchor is skipped here, so the cap goes to others. layout() checks again with real widths.
     const fits = (c, side, gap, wd) => (side === 'L' ? c.x - gap - wd >= f.left : c.x + gap + wd <= f.right);
-    const placeable = (c) => {
-      if (!phone || c.zid === sel) return true;
-      const wd = Math.min(pillW, c.name.length * 7 + 30), other = c.side === 'L' ? 'R' : 'L';
-      return fits(c, c.side, 4, wd) || (fill[other] < 0.02 && fits(c, other, 16, wd));
-    };
+    const gap = phone ? 4 : 24;
+    for (const c of tested) {
+      c.est = phone ? Math.min(pillW, c.name.length * 7 + 30) : 120;   // desktop pills narrow to the room, down to 120
+      const other = c.side === 'L' ? 'R' : 'L';
+      if (!fits(c, c.side, gap, c.est) && fill[other] < 0.02 && fits(c, other, 16, c.est)) c.side = other;
+    }
+    const placeable = (c) => !phone || c.zid === sel || fits(c, c.side, gap, c.est);
     const ok = (c) => c.best !== Infinity && !c.done && placeable(c) &&   // Infinity: only edge pixels, a sliver
       (c.zid === sel || !accepted.some((a) => Math.hypot(a.x - c.x, a.y - c.y) < suppress));
     for (const pairs of [false, true]) {
