@@ -3,6 +3,7 @@
 // models are re-exported.
 
 const NOTES = 'atlas.notes.v1', SCENES = 'atlas.scenes.v1', STATS = 'atlas.stats.v1';
+const VIEW = 'atlas.view.v1';   // last view on this device (systems + camera); not exported
 const MODES = ['on', 'ghost', 'off'], AXES = ['x', 'y', 'z'];
 const KEY_RE = /^[a-z]+\|.+\|(L|R|)$/;
 const MAX_NOTE = 20000;
@@ -36,16 +37,21 @@ function cleanStats(v) {
   return out;
 }
 
+function cleanSystems(v, where) {
+  if (!isObj(v)) fail('missing systems' + where);
+  const systems = {};
+  for (const [id, s] of Object.entries(v)) {
+    if (!isObj(s) || !MODES.includes(s.mode) || !num(s.ghost)) fail(`bad system "${id.slice(0, 30)}"` + where);
+    systems[id] = { mode: s.mode, ghost: Math.min(0.9, Math.max(0.05, s.ghost)) };
+  }
+  return systems;
+}
+
 function cleanScene(v) {
   if (!isObj(v)) fail('scene is not an object');
   if (typeof v.name !== 'string' || !v.name.trim() || v.name.length > 100) fail('scene without a valid name');
   const name = v.name.trim(), where = ` in scene "${name.slice(0, 40)}"`;
-  if (!isObj(v.systems)) fail('missing systems' + where);
-  const systems = {};
-  for (const [id, s] of Object.entries(v.systems)) {
-    if (!isObj(s) || !MODES.includes(s.mode) || !num(s.ghost)) fail(`bad system "${id.slice(0, 30)}"` + where);
-    systems[id] = { mode: s.mode, ghost: Math.min(0.9, Math.max(0.05, s.ghost)) };
-  }
+  const systems = cleanSystems(v.systems, where);
   const hidden = v.hidden ?? [];
   if (!Array.isArray(hidden) || !hidden.every((k) => typeof k === 'string' && KEY_RE.test(k))) fail('bad hidden list' + where);
   // isolated: null or a list of keys (a single key string is accepted too)
@@ -61,6 +67,14 @@ function cleanScene(v) {
   if (!vec3(v.cam) || !vec3(v.target)) fail('bad camera' + where);
   return { name, systems, hidden: [...hidden], isolated, slice, cam: [...v.cam], target: [...v.target],
     saved: typeof v.saved === 'string' ? v.saved.slice(0, 40) : '' };
+}
+// view: { systems: {id: {mode, ghost}}, cam, target }; a bad camera drops only the camera
+function cleanView(v) {
+  if (!isObj(v)) fail('view is not an object');
+  const out = { systems: cleanSystems(v.systems, ' in view') };
+  const far = (p) => p.some((c) => Math.abs(c) > 10);
+  if (vec3(v.cam) && vec3(v.target) && !far(v.cam) && !far(v.target)) { out.cam = [...v.cam]; out.target = [...v.target]; }
+  return out;
 }
 const cleanScenes = (v) => (Array.isArray(v) ? v.map(cleanScene) : fail('"scenes" must be an array'));
 
@@ -81,6 +95,12 @@ function persist(key, value) {
 export const notes = load(NOTES, cleanNotes, {});
 export const scenes = load(SCENES, cleanScenes, []);
 export const stats = load(STATS, cleanStats, {});
+export const view = load(VIEW, cleanView, null);   // null = none saved, or unreadable
+
+export function saveView(v) { return persist(VIEW, cleanView(v)); }
+export function clearView() {
+  try { localStorage.removeItem(VIEW); } catch { /* storage blocked: nothing to clear */ }
+}
 
 export function recordAnswer(key, ok) {
   const rw = stats[key] ||= [0, 0];

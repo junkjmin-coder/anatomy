@@ -166,7 +166,9 @@ function ensureLoaded(sys) {
     sys.row.classList.add('error');
     sys.row.title = `Could not load ${sys.def.file}`;
     sys.loading = null;
+    const wanted = sys.mode;
     setMode(sys, 'off');
+    sys.wanted = wanted;   // what the student asked for; saved instead of the forced Off (see writeView)
     throw err;
   });
   return sys.loading;
@@ -181,11 +183,13 @@ function paintMode(sys) {
 }
 function setMode(sys, mode) {
   sys.mode = mode;
+  sys.wanted = null;
   paintMode(sys);
   sys.row.querySelector('.ghostRow').hidden = mode !== 'ghost';
   if (mode !== 'off' && !sys.root) ensureLoaded(sys).catch(() => {});
   if (sys.root) for (const [zid, list] of meshesOf) if (list[0].userData.sys === sys.def.id) refreshMaterials(zid);
   applyVisibility();
+  saveViewSoon();
 }
 
 // ---------- systems panel ----------
@@ -208,8 +212,8 @@ function buildSystems() {
     const sys = { def, mode: 'off', ghostOpacity: GHOST_OPACITY, root: null, loading: null, ghostMat: null, row: li };
     systems.set(def.id, sys);
     paintMode(sys);
-    li.querySelector('.seg').addEventListener('click', (e) => { if (e.target.dataset.mode) setMode(sys, e.target.dataset.mode); });
-    li.querySelector('.ghostRow input').addEventListener('input', (e) => setGhostOpacity(sys, e.target.value / 100));
+    li.querySelector('.seg').addEventListener('click', (e) => { if (e.target.dataset.mode) { viewHold = false; setMode(sys, e.target.dataset.mode); } });
+    li.querySelector('.ghostRow input').addEventListener('input', (e) => { viewHold = false; setGhostOpacity(sys, e.target.value / 100); });
     setGhostOpacity(sys, GHOST_OPACITY);
     ul.append(li);
   }
@@ -222,6 +226,7 @@ function setGhostOpacity(sys, v) {
   sys.row.querySelector('.ghostRow input').value = pct;
   sys.row.querySelector('.ghostRow output').textContent = `${pct}%`;
   requestRender();
+  saveViewSoon();
 }
 
 // ---------- render on demand ----------
@@ -250,6 +255,31 @@ function frame(t) {
   renderer.render(scene, camera);
 }
 controls.addEventListener('change', requestRender);
+controls.addEventListener('change', () => saveViewSoon());
+controls.addEventListener('start', () => { viewHold = false; });   // the student moved the camera
+
+// ---------- last view on this device (store.view, key atlas.view.v1) ----------
+// Systems (mode + ghost opacity) and camera are saved shortly after they change. Temporary states are never
+// saved: during the quiz, the Attachments view or a scene restore, before start-up has finished, or while
+// viewHold is set (a deep link's view must not overwrite the saved one until the student changes something).
+let viewReady = false, viewHold = false, restoring = false, viewTimer = 0;
+function saveViewSoon() {
+  if (!viewReady) return;
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(writeView, 600);
+}
+function writeView(now = false) {
+  clearTimeout(viewTimer);
+  if (!viewReady || viewHold || quiz.active || attView || restoring) return;
+  if (tween && !now) return saveViewSoon();   // save where the camera ends up
+  try {
+    store.saveView({ systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: s.wanted || s.mode, ghost: s.ghostOpacity }])),
+      cam: camera.position.toArray(), target: controls.target.toArray() });
+  } catch (err) { console.warn('view not saved', err); }
+}
+// iOS may kill a background tab before the timer fires
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && viewTimer) writeView(true); });
+addEventListener('pagehide', () => { if (viewTimer) writeView(true); });
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -670,6 +700,7 @@ function captureScene(name) {
 async function restoreScene(sc) {
   attView = null;   // the scene sets every mode itself
   if (quiz.active) quiz.close();
+  restoring = true;
   for (const [id, st] of Object.entries(sc.systems)) {
     const sys = systems.get(id);
     if (!sys) continue;
@@ -689,6 +720,8 @@ async function restoreScene(sc) {
   setSlice(sc.slice);
   await Promise.allSettled([...systems.values()].map((s) => s.loading));
   if (slice) { slice.pos = sc.slice.pos; updateSliceRange(); }   // keep the saved position even if the box grew
+  restoring = false;
+  saveViewSoon();   // the restored scene becomes the device's last view
   requestRender();
 }
 function renderScenes() {
@@ -863,6 +896,54 @@ function status(msg, ms = 3000) {
 }
 
 // ---------- start ----------
+// Sets systems (each loaded once) and, if valid, the camera; returns whether the camera was set.
+// Systems missing from v get their manifest default; a view with every system Off falls back to the defaults.
+function applyInitialView(v) {
+  const def = (d) => ({ mode: d.default ? 'on' : 'off', ghost: GHOST_OPACITY });
+  let want = manifest.systems.map((d) => [d, v?.systems?.[d.id] ?? def(d)]);
+  if (want.every(([, w]) => w.mode === 'off')) want = manifest.systems.map((d) => [d, def(d)]);
+  for (const [d, w] of want) {
+    const sys = systems.get(d.id);
+    setGhostOpacity(sys, w.ghost);
+    if (w.mode !== 'off') setMode(sys, w.mode);
+  }
+  if (!v?.cam || !v?.target) return false;
+  const p = new THREE.Vector3().fromArray(v.cam), t = new THREE.Vector3().fromArray(v.target), d = p.distanceTo(t);
+  if (!(d >= controls.minDistance && d <= controls.maxDistance)) return false;
+  tween = null;
+  camera.position.copy(p);
+  controls.target.copy(t);
+  controls.update();
+  return true;
+}
+// guard against restoring a camera that looks at empty space (e.g. the saved systems failed to load)
+function targetNearModels() {
+  box.makeEmpty();
+  for (const s of systems.values()) if (s.root && s.mode !== 'off') box.expandByObject(s.root);
+  return !box.isEmpty() && box.expandByScalar(0.5).containsPoint(controls.target);
+}
+
+// Reset view / defaults: systems, opacities, camera, hidden / isolated, slice, selection. Never notes, scenes,
+// quiz stats or quiz topics.
+async function resetView() {
+  if (quiz.active) quiz.close();
+  endAttachments();
+  select(null);
+  hidden.clear();
+  isolated = null;
+  setSlice(null);
+  viewHold = false;
+  for (const sys of systems.values()) {
+    setGhostOpacity(sys, GHOST_OPACITY);
+    setMode(sys, sys.def.default ? 'on' : 'off');
+  }
+  store.clearView();
+  await Promise.allSettled([...systems.values()].map((s) => s.loading));
+  frameAll();
+  status('View reset to defaults');
+}
+$('resetView').onclick = () => { resetView(); if (phone()) closeDrawer(); };
+
 async function start() {
   resize();
   try {
@@ -938,11 +1019,15 @@ async function start() {
   });
   new ResizeObserver(updateViewOffset).observe($('quiz'));
   status('Loading…', 0);
-  const defaults = [...systems.values()].filter((s) => s.def.default);
-  for (const s of defaults) setMode(s, 'on');
-  await Promise.allSettled(defaults.map((s) => s.loading));
-  frameAll();
+  // Initial view, by precedence: a URL deep link > the last view saved on this device > manifest defaults.
+  // Hook for deep links: parse the URL into linkView ({systems?, cam?, target?}, same shape as store.view)
+  // and set viewHold = true, so opening a link does not overwrite the saved view until the student changes something.
+  const linkView = null;
+  const cam = applyInitialView(linkView ?? store.view);
+  await Promise.allSettled([...systems.values()].map((s) => s.loading));
+  if (!cam || !targetNearModels()) frameAll();
   status('');
+  viewReady = true;
   window.__atlas.ready = true;
 }
 
@@ -951,7 +1036,8 @@ window.__atlas = {
   get selected() { return selected; }, get isolated() { return isolated; }, get manifest() { return manifest; },
   get quiz() { return quiz; }, get slice() { return slice; }, get marked() { return marked; }, get tweening() { return !!tween; },
   select, focus, showStructure, setMode: (id, mode) => setMode(systems.get(id), mode), pickAt, setSlice, setGhostOpacity,
-  captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf,
+  captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf, resetView,
+  get attView() { return attView; }, flushView: () => writeView(true),
   hitAt(x, y) { const h = castAt(x, y, getPickList()); return h && { zid: h.object.userData.zid, point: h.point.toArray() }; },
   // screen position of a structure's bounding-box centre (for tests)
   screenOf(zid) {
