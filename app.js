@@ -86,11 +86,17 @@ let pickList = null;            // cached array of pickable meshes; null = rebui
 const zidByKey = new Map();     // "system|name|side" -> first zid with that key (zids are not stable across exports)
 const keyOf = (zid) => { const s = manifest.structures[zid]; return `${s.s}|${s.n}|${s.side}`; };
 const zidOf = (key) => zidByKey.get(key);
-const attachOf = new Map();     // "muscle name|side" -> [zids of its origin/insertion patches]
+const attachOf = new Map();     // "muscle name|side" -> [zids of its origin/insertion/other patches]
+// a muscle's patches: its own plus its whole muscle's (s.w, e.g. Deltoid muscle for its parts);
+// a midline muscle (no side) has patches on both sides
 const attachmentsOf = (zid) => {
   const s = manifest.structures[zid];
-  return s.s === 'muscles' ? attachOf.get(`${s.n}|${s.side}`) || [] : [];
+  if (s.s !== 'muscles') return [];
+  const sides = s.side ? [s.side] : ['L', 'R', ''];
+  return [s.n, s.w].filter(Boolean).flatMap((n) => sides.flatMap((sd) => attachOf.get(`${n}|${sd}`) || []));
 };
+// origin red, insertion blue, other grey: from the manifest's `kind` (the audit's ruling), not the colour baked in the GLB
+const KIND_COLOUR = { origin: '#d94a4a', insertion: '#3b7dd8', other: '#9a9a9a' };
 
 // Isolation only filters systems set to On; ghosted systems stay as context.
 const isVisible = (zid) => !hidden.has(zid) &&
@@ -106,14 +112,18 @@ function refreshMaterials(zid) {
 }
 
 function applyVisibility() {
-  let patches = false;   // any origin/insertion patch on screen in its own colours (Ghost draws them all in one colour)
+  let patches = false, others = false;   // any patch on screen in its own colours (Ghost draws them all in one colour)
   for (const [zid, node] of nodeOf) {
     node.visible = isVisible(zid);
-    if (node.visible && manifest.structures[zid].s === 'attachments') patches = true;
+    if (node.visible && manifest.structures[zid].s === 'attachments') {
+      patches = true;
+      if (manifest.structures[zid].kind === 'other') others = true;
+    }
   }
   patches &&= systems.get('attachments').mode === 'on';
   $('legend').hidden = !patches || !$('info').hidden;   // the card has its own copy (an open card covers this corner)
   $('infoLegend').hidden = !patches;
+  for (const el of document.querySelectorAll('#legend .oth, #infoLegend .oth')) el.hidden = !others;   // "Other" only when a grey patch shows
   for (const s of systems.values()) if (s.root) s.root.visible = s.mode !== 'off';
   if (selected !== null && !pickable(selected)) select(null);
   if (hovered !== null && !pickable(hovered)) setHover(null);
@@ -149,7 +159,7 @@ function ensureLoaded(sys) {
       o.userData.zid = zid;
       o.userData.sys = sys.def.id;
       o.userData.thin = THIN.has(sys.def.id);
-      o.userData.baseMat = baseMaterial(owner.userData.c || sys.def.color);
+      o.userData.baseMat = baseMaterial(KIND_COLOUR[manifest.structures[zid].kind] || owner.userData.c || sys.def.color);
       if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
     });
     root.updateMatrixWorld(true);
@@ -394,6 +404,96 @@ function showDescription(zid) {
   });
 }
 
+// ---------- origins & insertions text ----------
+// data/attachments.json (tools/apply_audit.py): the audit's textbook origin / insertion per muscle and the verified
+// site of every patch; loaded on the first muscle / patch selected. Put in the page with textContent only.
+let attText = null;   // Promise<{ muscles, patches, links } | null>
+const loadAttText = () => (attText ||= fetch('data/attachments.json')
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+  .catch((err) => { attText = null; console.warn('no origin / insertion text', err); return null; }));
+const KIND_LABEL = { origin: 'Origin', insertion: 'Insertion', other: 'Other attachment' };
+const elem = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const kindDot = (kind) => elem('span', `dot ${kind}`);
+
+// Origin / Insertion lines of one muscle's text d (plus convention, sites without a patch)
+function muscleLines(d, box) {
+  for (const [k, label, differ] of [['o', 'Origin', 'od'], ['i', 'Insertion', 'id']]) {
+    const p = elem('p', 'att-line');
+    p.append(elem('b', '', `${label}: `), d[k]);
+    if (d[differ]) p.append(' ', elem('span', 'att-differ', 'sources differ'));
+    box.append(p);
+  }
+  if (d.conv) box.append(elem('p', 'att-small', `Convention: ${d.conv}`));
+  if (d.miss) box.append(elem('p', 'att-small', `No 3D patch for: ${d.miss}`));
+  if (d.mnote) box.append(elem('p', 'att-small', `Note: ${d.mnote}`));
+}
+
+// the 3D patches of a muscle (own + whole muscle's), one line each; a patch that exists only on the other side says so
+function patchList(s, data, box) {
+  const groups = new Map();   // patch name -> { kind, of, sides }
+  for (const nm of [s.n, s.w].filter(Boolean)) {
+    for (const sd of ['L', 'R', '']) {
+      for (const z of attachOf.get(`${nm}|${sd}`) || []) {
+        const a = manifest.structures[z];
+        if (!groups.has(a.n)) groups.set(a.n, { kind: a.kind, of: a.of, sides: new Set() });
+        groups.get(a.n).sides.add(a.side);
+      }
+    }
+  }
+  if (!groups.size) { box.append(elem('p', 'att-small', 'No 3D patch for this structure.')); return; }
+  const order = { origin: 0, insertion: 1, other: 2 };
+  box.append(elem('p', 'att-sub', '3D patches:'));
+  for (const [n, g] of [...groups].sort((a, b) => order[a[1].kind] - order[b[1].kind] || a[0].localeCompare(b[0], 'en', { numeric: true }))) {
+    const site = data.patches[`${n}|${[...g.sides][0]}`]?.site || '';
+    const p = elem('p', 'att-patch');
+    p.append(kindDot(g.kind), `${KIND_LABEL[g.kind]}: ${site}`);
+    if (g.of !== s.n) p.append(elem('span', 'att-small', ` (${g.of} patch)`));
+    const only = g.sides.size === 1 && (!s.side || !g.sides.has(s.side)) ? [...g.sides][0] : null;
+    if (only) p.append(elem('span', 'att-side', ` — 3D patch on the ${SIDE[only].toLowerCase()} side only`));
+    box.append(p);
+  }
+}
+
+function renderAttach(zid, data) {
+  const box = $('infoAttach'), s = manifest.structures[zid];
+  box.replaceChildren();
+  if (!data) { box.append(elem('p', 'att-small', 'Origin / insertion text could not be loaded.')); return; }
+  let d;
+  if (s.s === 'attachments') {
+    const p = data.patches[`${s.n}|${s.side}`];
+    const head = elem('p', 'att-head');
+    head.append(kindDot(s.kind), `${KIND_LABEL[s.kind]} of ${s.of}`);
+    box.append(head);
+    if (p) box.append(elem('p', 'att-line', `On: ${p.site}`));   // the verified site, not the source's parent bone
+    if (s.src) box.append(elem('p', 'att-small', `Labelled "${s.src}" in the Z-Anatomy source.`));
+    d = data.muscles[s.of];
+    if (d) { box.append(elem('p', 'att-sub', `${s.of}:`)); muscleLines(d, box); }
+    if (p?.arb) box.append(elem('p', 'att-small', 'This patch was classified by the arbiter (the two auditors disagreed).'));
+  } else {
+    const own = data.muscles[s.n], whole = s.w && data.muscles[s.w];
+    if (s.src) box.append(elem('p', 'att-note', `Named "${s.src}" in the Z-Anatomy source; renamed after the audit.`));
+    d = own || whole;
+    if (!own && whole) box.append(elem('p', 'att-sub', `${s.w} (whole muscle):`));
+    if (d) muscleLines(d, box);
+    else for (const label of ['Origin', 'Insertion']) {
+      const p = elem('p', 'att-line');
+      p.append(elem('b', '', `${label}: `), elem('span', 'att-small', 'not in the verified attachment data'));
+      box.append(p);
+    }
+    patchList(s, data, box);
+  }
+  if (d) box.append(elem('p', 'att-src', d.by));
+}
+
+function showAttachText(zid) {
+  const box = $('infoAttach'), s = manifest.structures[zid];
+  box.replaceChildren();
+  box.hidden = s.s !== 'muscles' && s.s !== 'attachments';
+  if (box.hidden) return;
+  box.append(elem('p', 'att-small', 'Loading origin & insertion…'));
+  loadAttText().then((data) => { if (selected === zid) renderAttach(zid, data); });
+}
+
 function select(zid) {
   if (attView && !attView.set.has(zid)) endAttachments();
   $('desc').hidden = true;
@@ -412,7 +512,7 @@ function select(zid) {
     if (s.side) $('infoMeta').append(`${SIDE[s.side] || s.side} · `);
     const sw = document.createElement('span');
     sw.className = 'swatch';
-    sw.style.cssText = `display:inline-block;vertical-align:-1px;margin-right:5px;background:${sys.def.color}`;
+    sw.style.cssText = `display:inline-block;vertical-align:-1px;margin-right:5px;background:${KIND_COLOUR[s.kind] || sys.def.color}`;
     $('infoMeta').append(sw, sys.def.name);
     $('infoPath').replaceChildren();
     (s.path || []).forEach((g, i) => {
@@ -424,19 +524,8 @@ function select(zid) {
     $('infoNote').hidden = !s.note;
     $('infoNote').textContent = s.note ? '⚠ ' + s.note : '';
     $('myNote').value = store.notes[keyOf(zid)] || '';
-    // origins / insertions, straight from the manifest (works before attachments.glb is loaded)
-    const att = attachmentsOf(zid), bone = (a) => manifest.structures[a].path.at(-1);
-    let text = '';
-    if (s.kind) text = `${s.kind === 'origin' ? 'Origin' : 'Insertion'} of ${s.of} · on ${bone(zid)}`;
-    else if (att.length) {
-      text = ['origin', 'insertion'].map((k) => {
-        const bones = [...new Set(att.filter((a) => manifest.structures[a].kind === k).map(bone))];
-        return bones.length ? `${k === 'origin' ? 'Origin' : 'Insertion'}: ${bones.join(', ')}` : '';
-      }).filter(Boolean).join('; ');
-    }
-    $('infoAttach').hidden = !text;
-    $('infoAttach').textContent = text;
-    $('actAttach').hidden = !att.length;
+    showAttachText(zid);   // origins / insertions (the button works from the manifest, before any file is loaded)
+    $('actAttach').hidden = !attachmentsOf(zid).length;
     showDescription(zid);
     sliceHides(zid);
   }
@@ -1294,6 +1383,9 @@ async function start() {
     status('Could not load manifest.json', 0);
     throw err;
   }
+  // notes, quiz stats and scenes saved under a name the attachment audit changed follow their structure
+  // (once on this device, and in files exported before it; see store.migrateKeys)
+  store.migrateKeys(new Map(manifest.structures.filter((s) => s.src).map((s) => [`${s.s}|${s.src}|${s.side}`, `${s.s}|${s.n}|${s.side}`])), 'attach-audit-1');
   buildSystems();
   $('desc').open = !phone();   // collapsed by default on a phone
   searchIndex = manifest.structures.map((s, zid) => [zid, s.n.toLowerCase()]);

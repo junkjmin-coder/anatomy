@@ -38,7 +38,10 @@ Opening index.html directly (file://) does not work — browsers block module/GL
   notes and has **Export / Import** (one JSON file) to move notes, scenes and quiz stats between devices.
 - **My notes** in the info card, saved on the device. Notes, scenes and stats are keyed by
   `system|name|side`, not by zid, so they survive model re-exports.
-- **Origins & insertions**: a muscle's info card lists its attachments; "Attachments" shows them on the bones.
+- **Origins & insertions**: a muscle's info card gives its textbook origin and insertion, the sites that have no
+  3D patch, and its 3D patches (red origin, blue insertion, grey "other attachment", each with its site);
+  "Attachments" shows the patches on the bones. Parts of a muscle (e.g. the three deltoid parts) also show the
+  whole muscle's patches (e.g. the common deltoid insertion). See *Attachment audit* below for how far to trust it.
 - **Description** (Wikipedia text via Z-Anatomy) in the info card, and "Search in descriptions" under the search box.
 - **Install on iPhone / iPad**: open the site in Safari → Share → Add to Home Screen. After one online visit it
   also works offline (service worker, network-first, so updates are picked up whenever online).
@@ -65,7 +68,10 @@ exactly that named commit's. If you push without re-stamping, the footer shows t
     # get Startup.blend from Z-Anatomy.zip in https://github.com/Z-Anatomy/Models-of-human-anatomy
     python3 tools/export.py path/to/Startup.blend
 
-Data format: see CONTRACT.md.
+Data format: see CONTRACT.md. The export applies the attachment audit (`tools/apply_audit.py`) after assigning
+zids. To re-apply it to an existing manifest.json without re-exporting: `python3 tools/apply_audit.py`; after a
+rename, move the descriptions with `python3 tools/rekey_text.py --blend-texts <dump of Startup.blend's texts>`
+(or re-run `tools/export_text.py`).
 
 ## Credits / licence
 
@@ -73,6 +79,27 @@ Data format: see CONTRACT.md.
   BodyParts3D, © The Database Center for Life Science, CC BY 4.0.
   The files in `models/` are decimated derivatives and stay under CC BY-SA 4.0.
 - three.js (MIT) in `vendor/`.
+
+## Attachment audit (what is verified, and how)
+
+The origin/insertion labels in Z-Anatomy come from a letter in each object's name, and many were wrong. All 705
+attachment patches and 167 muscle names were audited, and the result is applied to the data
+(`tools/attachment_audit.json` -> `tools/apply_audit.py` -> `manifest.json`, `data/attachments.json`):
+
+- **Method**: two independent AI auditors classified every patch (origin / insertion / neither) from its
+  position on the bones and the muscle mesh, against the atlas's own description text and cited references
+  (Gray's 1918 mirror, Wikipedia, Kenhub, TeachMeAnatomy, …); where they disagreed, a third AI arbiter decided
+  (50 patches). The textbook origin / insertion text shown is auditor B's wording; where the two auditors
+  differ in substance the card says "sources differ".
+- **Result**: 547 patches were right, 124 swapped (relabelled), 34 lie on no attachment of their muscle
+  ("other attachment", grey, with what they really lie on). Three meshes were misnamed and are renamed:
+  "Ascending" and "Descending part of trapezius" were swapped, "Spinalis capitis" is semispinalis capitis;
+  the card says what the source called them. Six muscles depend on the origin/insertion convention (rectus
+  abdominis, longissimus thoracis, thyrohyoid, popliteus, anterior belly of digastric, frontalis): Gray's /
+  Moore's is used and the card has a one-line note on the other convention.
+- **Limits**: this is an AI audit, **not reviewed by an anatomist**. Site wording comes from the audit; sites with
+  no 3D patch are listed as such, not drawn. Patch sides come from the models; some patches exist on one side only.
+  Learn from your lecture notes / atlas first and use this as a check.
 
 ## Known gaps (from the source data)
 

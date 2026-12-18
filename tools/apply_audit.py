@@ -108,6 +108,9 @@ MISSING = {
                               "note": "The origins are under the head entries."},
     "Deltoid muscle": {"note": "The origins are under the three part entries."},
     "Triceps brachii muscle": {"note": "The origins are under the head entries."},
+    # B: "No patches for the sternocostal origins" - true under this name only; the sternocostal head has its own
+    # origin patches, and this text is also shown on the clavicular head (no text of its own)
+    "Pectoralis major muscle": None,
     "Serratus anterior muscle": None,   # B's remark is about sides only
     "Short head of biceps brachii": None,   # same
     "Sternocleidomastoid muscle": {"note": "The lateral half of the superior nuchal line is only marginally covered (8% of the insertion patch is on the occipital bone)."},

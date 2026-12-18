@@ -126,8 +126,40 @@ export function deleteScene(name) {
   return persist(SCENES, scenes);
 }
 
+// Renamed structures (manifest `src`): old key -> new key. Applied once to the data on this device and to every
+// imported file that was exported before (its `keys` tag differs). All keys move in one step: two names swap.
+const KEYS = 'atlas.keys.v1';
+let keyMap = new Map(), keysTag = '';
+function remapKeys(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) out[keyMap.get(k) ?? k] = v;
+  return out;
+}
+function remapScene(sc) {
+  return { ...sc, hidden: sc.hidden.map((k) => keyMap.get(k) ?? k), isolated: sc.isolated && sc.isolated.map((k) => keyMap.get(k) ?? k) };
+}
+const refill = (obj, from) => { for (const k of Object.keys(obj)) delete obj[k]; Object.assign(obj, from); };
+export function migrateKeys(map, tag) {
+  keyMap = map;
+  keysTag = tag;
+  let done;
+  try { done = localStorage.getItem(KEYS); } catch { return 0; }   // storage blocked: nothing saved to migrate
+  if (done === tag) return 0;
+  const moved = [...Object.keys(notes), ...Object.keys(stats), ...scenes.flatMap((sc) => [...sc.hidden, ...(sc.isolated || [])])]
+    .filter((k) => keyMap.has(k)).length;
+  let ok = true;
+  if (moved) {
+    refill(notes, remapKeys(notes));
+    refill(stats, remapKeys(stats));
+    scenes.splice(0, scenes.length, ...scenes.map(remapScene));
+    ok = persist(NOTES, notes) & persist(STATS, stats) & persist(SCENES, scenes);
+  }
+  if (ok) try { localStorage.setItem(KEYS, tag); } catch { /* retried next time */ }
+  return moved;
+}
+
 export function exportJSON() {
-  return JSON.stringify({ app: 'anatomy-atlas', version: 1, exported: new Date().toISOString(), notes, scenes, stats }, null, 1);
+  return JSON.stringify({ app: 'anatomy-atlas', version: 1, keys: keysTag, exported: new Date().toISOString(), notes, scenes, stats }, null, 1);
 }
 
 // Merge an exported file into the current data; imported entries win on conflict. The whole file is
@@ -136,9 +168,10 @@ export function importJSON(text) {
   let data;
   try { data = JSON.parse(text); } catch { fail('not a JSON file'); }
   if (!isObj(data) || !['notes', 'scenes', 'stats'].some((k) => k in data)) fail('no "notes", "scenes" or "stats" in the file');
-  const n = 'notes' in data ? cleanNotes(data.notes) : {};
-  const s = 'scenes' in data ? cleanScenes(data.scenes) : [];
-  const st = 'stats' in data ? cleanStats(data.stats) : {};
+  let n = 'notes' in data ? cleanNotes(data.notes) : {};
+  let s = 'scenes' in data ? cleanScenes(data.scenes) : [];
+  let st = 'stats' in data ? cleanStats(data.stats) : {};
+  if (data.keys !== keysTag) { n = remapKeys(n); st = remapKeys(st); s = s.map(remapScene); }   // exported before a rename
   Object.assign(notes, n);
   Object.assign(stats, st);
   for (const sc of s) {
