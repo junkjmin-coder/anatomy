@@ -17,7 +17,11 @@ const phone = () => innerWidth <= 700;
 // ---------- three.js setup ----------
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// Touch devices draw at most 1 device px per CSS px while the camera moves (a 3x phone at 2x fills 4x the pixels
+// of 1x) and go back to full resolution as soon as it stops (frame()).
+const FULL_PR = Math.min(devicePixelRatio, 2);
+const MOVING_PR = matchMedia('(pointer: coarse)').matches ? Math.min(devicePixelRatio, 1) : FULL_PR;
+renderer.setPixelRatio(FULL_PR);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1c1f23');
 const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 50);
@@ -33,7 +37,8 @@ camera.add(rim);
 
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
-controls.dampingFactor = 0.12;
+const DAMPING = 0.12;           // per 1/60 s; frame() scales it to the real frame time
+controls.dampingFactor = DAMPING;
 controls.screenSpacePanning = true;
 controls.zoomToCursor = true;
 controls.minDistance = 0.03;
@@ -236,13 +241,18 @@ function setGhostOpacity(sys, v) {
 }
 
 // ---------- render on demand ----------
-let frameQueued = false, hoverPos = null, tween = null;
+let frameQueued = false, hoverPos = null, tween = null, lastFrame = 0;
 const tmpSph = new THREE.Spherical();
 function requestRender() {
   if (!frameQueued) { frameQueued = true; requestAnimationFrame(frame); }
 }
 function frame(t) {
   frameQueued = false;
+  // OrbitControls damps per frame: at 15 fps the camera would trail the finger 4x longer than at 60 fps.
+  // Scale the factor to the frame time so it follows (and settles) in the same real time at any frame rate.
+  const dt = Math.min(100, Math.max(1000 / 120, t - lastFrame));
+  lastFrame = t;
+  controls.dampingFactor = 1 - (1 - DAMPING) ** (dt * 60 / 1000);
   if (tween) {
     const k = Math.min(1, (t - (tween.t0 ??= t)) / tween.ms), e = 1 - (1 - k) ** 3;
     // orbit around (not through) the target: interpolate the camera offset in spherical coordinates
@@ -256,7 +266,10 @@ function frame(t) {
     camera.position.setFromSpherical(tmpSph).add(controls.target);
     if (k >= 1) tween = null; else requestRender();
   }
-  controls.update();   // fires 'change' (-> requestRender) while damping is still moving
+  const moving = controls.update() || !!tween;   // update() fires 'change' (-> requestRender) while damping still moves
+  const pr = moving ? MOVING_PR : FULL_PR;
+  if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
+  if (moving && pr !== FULL_PR) requestRender();   // one more frame after it stops, at full resolution
   if (hoverPos) { const p = hoverPos; hoverPos = null; hoverPick(p); }
   renderer.render(scene, camera);
 }
@@ -692,10 +705,10 @@ function halfFov() {
 
 // Front view of everything loaded, fitted into the part of the screen not covered by UI
 // (the view offset already centres it in that part).
-function frameAll() {
+function frameAll(animate = false) {
   box.makeEmpty();
   for (const s of systems.values()) if (s.root && s.mode !== 'off') box.expandByObject(s.root);
-  frameBox(box, false);
+  frameBox(box, animate);
 }
 function frameBox(b, animate) {
   if (b.isEmpty()) return;
@@ -724,11 +737,18 @@ canvas.addEventListener('pointerdown', (e) => {
   setHover(null);
 });
 canvas.addEventListener('pointermove', (e) => {
+  // a drag or pinch takes over from a fly-to at once (frame() would otherwise overwrite the camera until it ends)
+  const d = downs.get(e.pointerId);
+  if (d && tween && (downs.size > 1 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 2)) tween = null;
   if (e.pointerType !== 'mouse' || downs.size) return;   // no hover on touch or while dragging
   hoverPos = { x: e.clientX, y: e.clientY };
   requestRender();
 });
 canvas.addEventListener('pointerleave', () => { hoverPos = null; setHover(null); });
+canvas.addEventListener('wheel', () => { tween = null; }, { passive: true });
+// iOS Safari zooms the whole page on a pinch over the panels (it ignores user-scalable); a zoomed page hides the
+// toolbar and leaves the model stuck under the finger. The canvas pinch (OrbitControls, pointer events) is unaffected.
+for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
 function endPointer(e) {
   const d = downs.get(e.pointerId);
   downs.delete(e.pointerId);
@@ -743,7 +763,8 @@ function endPointer(e) {
   const now = performance.now();
   const dbl = lastTap && now - lastTap.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
   lastTap = dbl ? null : { t: now, x: e.clientX, y: e.clientY };
-  if (dbl) { if (zid !== null) { select(zid); focus(zid, false); } return; }
+  // double-tap a structure: centre it; double-tap empty space: frame everything (recentre)
+  if (dbl) { if (zid !== null) { select(zid); focus(zid, false); } else frameAll(true); return; }
   select(zid);
   closeResults();
 }
@@ -993,6 +1014,7 @@ function updateLevel() {   // at most once per frame while the slider is dragged
   requestAnimationFrame(() => {
     levelQueued = false;
     const text = slice ? `${sliceLevel()} (in this model)` : '';
+    if ($('sliceLevel').textContent === text) return;   // runs on every camera change: no DOM write if unchanged
     $('sliceLevel').textContent = text;
     if (text) $('slicePos').setAttribute('aria-valuetext', text); else $('slicePos').removeAttribute('aria-valuetext');
   });

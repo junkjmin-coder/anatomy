@@ -6,7 +6,11 @@ button { font: inherit; color: inherit; background: #2c3138; border: 1px solid #
 button:hover { background: #363c45; }
 a { color: #9cc7ff; }
 
-#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+/* the page itself never pans, zooms or bounces (a pinch over the panels used to zoom the whole page);
+   panels still scroll (pan-y), the canvas takes every gesture itself */
+html, body { touch-action: pan-x pan-y; overscroll-behavior: none; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 
 /* ---------- side panel (desktop) ---------- */
 #panel { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); width: 340px;
