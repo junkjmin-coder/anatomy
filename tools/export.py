@@ -36,7 +36,7 @@ SYSTEMS = [
     ("veins",    "Veins",                "#3556b8", False, 80_000),
     ("heart",    "Heart",                "#b5413b", False, 40_000),
     ("lymph",    "Lymphoid organs",      "#5ba85b", False, 40_000),
-    ("cns",      "Brain & spinal cord",  "#d9b8b2", True,  280_000),
+    ("cns",      "Brain & spinal cord",  "#d9b8b2", False, 280_000),
     ("nerves",   "Nerves",               "#f2cf2a", True,  80_000),
     ("sense",    "Sense organs",         "#c9a27e", False, 40_000),
     ("organs",   "Organs",               "#d4876a", False, 90_000),

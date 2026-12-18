@@ -59,9 +59,9 @@ const selMat = new THREE.MeshStandardMaterial({ color: '#39ff88', emissive: '#0a
 // the selected muscle in the Attachments view: see-through, so it does not hide its own patches
 const selSeeMat = new THREE.MeshStandardMaterial({ color: '#39ff88', emissive: '#0a5c2a', roughness: 0.45,
   transparent: true, opacity: 0.35, depthWrite: false });
-const quizMat = new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#7a3d00', roughness: 0.45 });
+const quizMat = new THREE.MeshStandardMaterial({ color: '#ff7a1a', emissive: '#8a3000', roughness: 0.45 });   // orange, kept apart from yellow nerves
 // drawn on top of everything, so a quiz target inside other structures still shows as a faint silhouette
-const xrayMat = new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
+const xrayMat = new THREE.MeshBasicMaterial({ color: '#ff7a1a', transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
 const allMaterials = () => [...matCache.values(), hoverMat, selMat, selSeeMat, quizMat,
   ...[...systems.values()].map((s) => s.ghostMat).filter(Boolean)];
 function setSide(next) {
@@ -79,6 +79,9 @@ const hidden = new Set();       // zids hidden by the user
 let isolated = null;            // null or Set of zids (one structure, or a path group)
 let quiz = { active: false, asking: false, capturesTaps: false };   // replaced by createQuiz() in start()
 let selected = null, hovered = null, marked = null;   // marked = quiz target
+let keepMarked = false;         // quiz: draw the marked target opaque even while its system is ghosted
+const autoGhost = new Map();    // sysId -> mode before the quiz ghosted it for one question
+let autoGhosting = false;       // true while the quiz itself changes modes (any other change is the user's)
 let pickList = null;            // cached array of pickable meshes; null = rebuild
 const zidByKey = new Map();     // "system|name|side" -> first zid with that key (zids are not stable across exports)
 const keyOf = (zid) => { const s = manifest.structures[zid]; return `${s.s}|${s.n}|${s.side}`; };
@@ -96,7 +99,7 @@ const isVisible = (zid) => !hidden.has(zid) &&
 function refreshMaterials(zid) {
   for (const m of meshesOf.get(zid) || []) {
     const sys = systems.get(m.userData.sys);
-    m.material = sys.mode === 'ghost' ? sys.ghostMat
+    m.material = zid === marked && keepMarked ? quizMat : sys.mode === 'ghost' ? sys.ghostMat
       : zid === selected ? (attView?.set.has(zid) && m.userData.sys === 'muscles' ? selSeeMat : selMat)
       : zid === marked ? quizMat : zid === hovered ? hoverMat : m.userData.baseMat;
   }
@@ -184,6 +187,7 @@ function paintMode(sys) {
   }
 }
 function setMode(sys, mode) {
+  if (!autoGhosting) autoGhost.delete(sys.def.id);   // the user's choice wins over the quiz's restore
   sys.mode = mode;
   sys.wanted = null;
   paintMode(sys);
@@ -275,7 +279,7 @@ function writeView(now = false) {
   if (!viewReady || viewHold || quiz.active || attView || restoring) return;
   if (tween && !now) return saveViewSoon();   // save where the camera ends up
   try {
-    store.saveView({ systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: s.wanted || s.mode, ghost: s.ghostOpacity }])),
+    store.saveView({ systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: s.wanted || userMode(id), ghost: s.ghostOpacity }])),
       cam: camera.position.toArray(), target: controls.target.toArray() });
   } catch (err) { console.warn('view not saved', err); }
 }
@@ -462,7 +466,7 @@ const box = new THREE.Box3(), sphere = new THREE.Sphere();
 // Smoothly move the orbit target to the structure; with fit=true also set the distance to frame it.
 // context=true frames a larger area around it (quiz: you must see where it is). If the structure's
 // system is not loaded yet, this waits for it (previously a silent no-op — see README).
-async function focus(zid, fit, context = false, vary = false) {
+async function focus(zid, fit, context = false) {
   if (!nodeOf.has(zid)) {
     const sys = systems.get(manifest.structures[zid]?.s);
     if (!sys) return;
@@ -476,7 +480,6 @@ async function focus(zid, fit, context = false, vary = false) {
     const r = context ? Math.max(sphere.radius * 2.2, 0.09) : sphere.radius;
     offset.setLength(Math.max(r / Math.sin(halfFov()) * 1.3, 0.15));
   }
-  if (vary) offset.copy(variedOffset(zid, offset.length()) || offset);
   flyOffset(offset);
 }
 // tween the orbit target to sphere.center, keeping the view direction; r = radius to fit
@@ -489,24 +492,195 @@ function flyOffset(offset) {
   requestRender();
 }
 
-// Quiz: a random direction around the vertical axis with modest elevation, from which the line of
-// sight to the structure's centre is not blocked by other visible structures. If every try is
-// blocked (deep structures), the try with the fewest blocking structures is used; the x-ray
-// silhouette still shows the target through them.
-function variedOffset(zid, dist) {
-  const c = sphere.center.clone(), r = sphere.radius, objects = getPickList();
-  let best = null, bestCount = Infinity;
-  for (let i = 0; i < 8; i++) {
-    const az = Math.random() * 2 * Math.PI, el = THREE.MathUtils.degToRad(-10 + Math.random() * 40);
-    const dir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
-    raycaster.set(c.clone().addScaledVector(dir, dist), dir.clone().negate());
-    const blockers = new Set(raycaster.intersectObjects(objects, false)
-      .filter((h) => h.object.userData.zid !== zid && h.distance < dist - r && (!slice || clipPlane.distanceToPoint(h.point) >= 0))
-      .map((h) => h.object.userData.zid));
-    if (!blockers.size) return dir.multiplyScalar(dist);
-    if (blockers.size < bestCount) { best = dir; bestCount = blockers.size; }
+// ---------- quiz visibility ----------
+// Exposure of a quiz target from an eye position: rays from the eye to RAYS of the target's vertices
+// (fixed stride) against what is drawn opaque and pickable (systems set to On, not hidden). Per ray it
+// keeps the systems in front of the point; a point on the cut-away side of a slice is never visible.
+const EXPOSED = 0.35, RAYS = 16, TRIES = 4;   // 0.35 = 6 of 16 rays: margin over the 30 % goal for sampling noise
+const tmpDir = new THREE.Vector3();
+function samplePoints(zid, n, phase = 0.5) {   // phase: a second set uses other vertices
+  const meshes = meshesOf.get(zid) || [], out = [];
+  const total = meshes.reduce((t, m) => t + m.geometry.attributes.position.count, 0);
+  let k = 0, base = 0;
+  for (const m of meshes) {
+    const pos = m.geometry.attributes.position;
+    for (let i; k < n && (i = Math.floor((k + phase) * total / n) - base) < pos.count; k++)
+      out.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
+    base += pos.count;
   }
-  return best && best.multiplyScalar(dist);
+  return out;
+}
+// -> array per point: null = cut away by the slice, else the Set of system ids in front (empty = exposed)
+function probeRays(zid, eye, pts) {
+  const objects = getPickList();
+  return pts.map((p) => {
+    if (slice && clipPlane.distanceToPoint(p) < 0) return null;
+    const d = tmpDir.subVectors(p, eye).length();
+    raycaster.set(eye, tmpDir.divideScalar(d));
+    raycaster.far = d - 0.0005;
+    const sys = new Set();
+    for (const h of raycaster.intersectObjects(objects, false))
+      if (h.object.userData.zid !== zid && (!slice || clipPlane.distanceToPoint(h.point) >= 0)) sys.add(h.object.userData.sys);
+    raycaster.far = Infinity;
+    return sys;
+  });
+}
+const share = (rays, ok) => rays.filter((s) => s && ok(s)).length / rays.length;
+const randomDir = () => {
+  const az = Math.random() * 2 * Math.PI, el = THREE.MathUtils.degToRad(-10 + Math.random() * 40);
+  return new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+};
+function setAutoGhost(ids) {
+  autoGhosting = true;
+  for (const id of ids) { const sys = systems.get(id); if (!autoGhost.has(id)) autoGhost.set(id, sys.mode); setMode(sys, 'ghost'); }
+  autoGhosting = false;
+}
+// Name it (and reveals): frame the structure with context from a direction where >= 35 % of it is exposed:
+// vary = up to TRIES random directions, else the current one. Rays go to 16 vertices; a borderline result
+// (35-50 %) is decided on up to 64 (other vertices). If no direction passes, ghost exactly the systems in front
+// of it on 64 rays from the best direction (its own system only if the others are not enough); the target
+// stays opaque.
+// reveal (Find it: Show me / wrong answer): fit the structure itself instead of a context area around it.
+// Returns { dir, exposure, ghosted } or null when a slice cuts away too much of it.
+function quizView(zid, vary, reveal = false) {
+  const node = nodeOf.get(zid);
+  if (!node) return null;
+  box.setFromObject(node).getBoundingSphere(sphere);
+  const tb = box.clone(), minDist = Math.max(0.045 / Math.sin(halfFov()) * 1.3, 0.15);
+  const ctxDist = Math.max(Math.max(sphere.radius * 2.2, 0.045) / Math.sin(halfFov()) * 1.3, 0.15);
+  const distFor = (d) => (reveal ? Math.max(fitDistance(tb, d) * 1.15, minDist) : ctxDist);
+  const own = manifest.structures[zid].s, sets = [0.5, 0, 0.25, 0.75].map((ph) => samplePoints(zid, RAYS, ph));
+  if (!sets[0].length) return null;
+  // add sample sets while the answer is borderline: fail below 35 %, pass at >= 50 %, else decide on 64 rays
+  const measure = (eye, ok, rays = []) => {
+    for (const pts of sets.slice(rays.length / RAYS)) {
+      rays = rays.concat(probeRays(zid, eye, pts));
+      const f = share(rays, ok);
+      if (f < EXPOSED || f >= 0.5) break;
+    }
+    return { rays, f: share(rays, ok) };
+  };
+  const dirs = vary ? [] : [camera.position.clone().sub(controls.target).normalize()];
+  while (dirs.length < (vary ? TRIES : 1)) dirs.push(randomDir());
+  let best = null;
+  for (const d of dirs) {
+    const eye = sphere.center.clone().addScaledVector(d, distFor(d));
+    const { rays, f: free } = measure(eye, (s) => !s.size);
+    if (free >= EXPOSED) { best = { d, ghost: [], exposure: free }; break; }
+    const score = share(rays, (s) => !s.has(own)) + free / 10;
+    if (!best || score > best.score) best = { d, score, eye, rays };
+  }
+  if (!best.ghost) {
+    let all = best.rays;   // all 64 rays from the chosen direction
+    for (const pts of sets.slice(all.length / RAYS)) all = all.concat(probeRays(zid, best.eye, pts));
+    const ownFree = share(all, (s) => !s.has(own)), uncut = share(all, () => true);
+    const ownToo = ownFree < EXPOSED, ghost = new Set();
+    if ((ownToo ? uncut : ownFree) < EXPOSED) return null;
+    for (const s of all) for (const id of s || []) if (id !== own || ownToo) ghost.add(id);
+    best.ghost = [...ghost];
+    best.exposure = ownToo ? uncut : ownFree;
+  }
+  keepMarked = true;
+  setAutoGhost(best.ghost);
+  refreshMaterials(zid);
+  flyOffset(best.d.clone().multiplyScalar(distFor(best.d)));
+  return { dir: best.d.toArray(), exposure: best.exposure, ghosted: best.ghost };
+}
+// distance at which box b, seen along direction d (towards the eye), fills the free part of the screen
+function fitDistance(b, d) {
+  const right = new THREE.Vector3(0, 1, 0).cross(d);
+  if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+  right.normalize();
+  const up = d.clone().cross(right).normalize(), c = b.getCenter(new THREE.Vector3()), p = new THREE.Vector3();
+  let w = 0, h = 0, depth = 0;
+  for (let i = 0; i < 8; i++) {
+    p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c);
+    w = Math.max(w, Math.abs(p.dot(right)));
+    h = Math.max(h, Math.abs(p.dot(up)));
+    depth = Math.max(depth, p.dot(d));
+  }
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), { top, bottom } = obstruction();
+  return Math.max(h / (tanV * (innerHeight - top - bottom) / innerHeight), w / (tanV * camera.aspect)) + depth;
+}
+// Find it: frame the target's surroundings, not the target. Region part = the target's bounding box clipped to
+// the box of the structures of its system tagged only with the hint region (femoral nerve, tagged Trunk + Lower
+// limb, is framed on its thigh part). Context = that box grown by 40 % of its largest size (at least 0.12 m) on
+// every side, shifted by up to 15 % of the context size so the target is not dead centre. Seen from the front,
+// its own side, the back or the other side; the first view where >= 35 % of its sample points are exposed AND on
+// the free part of the screen (not under the panel or the quiz bar) is used; nothing is ghosted.
+// It must also be tappable there: a tap (same radius as a real one) on at least 2 of the exposed points picks it
+// (picking prefers thin nerves/vessels near the pointer, which can steal a tap from a small bone).
+// Returns { dir, exposure, dist } or null = skip it.
+function tappable(zid, cam, pts) {
+  const s = manifest.structures[zid], saved = [camera.position.clone(), camera.quaternion.clone()];
+  camera.position.copy(cam.position);
+  camera.quaternion.copy(cam.quaternion);
+  camera.updateMatrixWorld();
+  const r = canvas.getBoundingClientRect(), v = new THREE.Vector3();
+  let ok = 0;
+  for (const p of pts) {
+    v.copy(p).project(camera);
+    const z = pickAt(r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height, phone() ? 16 : 6);
+    if (z !== null && (z === zid || (manifest.structures[z].n === s.n && manifest.structures[z].side === s.side)) && ++ok >= 2) break;
+  }
+  camera.position.copy(saved[0]);
+  camera.quaternion.copy(saved[1]);
+  camera.updateMatrixWorld();
+  return ok >= 2;
+}
+function findView(zid, region) {
+  const node = nodeOf.get(zid), s = manifest.structures[zid];
+  if (!node) return null;
+  const b = new THREE.Box3().setFromObject(node), rb = new THREE.Box3();
+  if (region) {
+    for (const [z, n] of nodeOf) {
+      const t = manifest.structures[z];
+      if (t.s === s.s && t.r?.length === 1 && t.r[0] === region && pickable(z)) rb.expandByObject(n);
+    }
+    if (!rb.isEmpty() && rb.intersectsBox(b)) b.intersect(rb);
+  }
+  const size = b.getSize(new THREE.Vector3());
+  b.expandByScalar(Math.max(0.4 * Math.max(size.x, size.y, size.z), 0.12));
+  const ctx = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+  const sx = s.side === 'R' ? -1 : 1;   // body left = +x
+  const pts = samplePoints(zid, RAYS);
+  if (!pts.length) return null;
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), { top, bottom } = obstruction();
+  const free = (innerHeight - top - bottom - 24) / innerHeight;
+  // free screen area in NDC: below the phone top bar, above the quiz bar, right of the desktop panel
+  const panel = phone() ? null : $('panel').getBoundingClientRect();
+  const xMin = panel && panel.width ? 2 * panel.right / innerWidth - 1 : -0.98;
+  // + 80 px: the question bar grows once the name and hint are shown (long names wrap)
+  const yMax = 1 - 2 * top / innerHeight, yMin = -1 + 2 * (bottom + 80) / innerHeight;
+  const cam = camera.clone(), v = new THREE.Vector3();
+  for (const d of [[0, 0, 1], [sx, 0, 0], [0, 0, -1], [-sx, 0, 0]].map((a) => new THREE.Vector3(...a))) {
+    const w = d.x ? ctx.z : ctx.x, depth = d.x ? ctx.x : ctx.z;
+    const dist = Math.max(ctx.y / 2 / (tanV * free), w / 2 / (tanV * camera.aspect)) * 1.05 + depth / 2;
+    const t = c.clone(), jitter = () => (Math.random() * 2 - 1) * 0.15;
+    t.y += jitter() * ctx.y;
+    if (d.x) t.z += jitter() * ctx.z; else t.x += jitter() * ctx.x;
+    cam.position.copy(t).addScaledVector(d, dist);
+    cam.lookAt(t);
+    cam.updateMatrixWorld();
+    const rays = probeRays(zid, cam.position, pts).map((r, i) => {
+      v.copy(pts[i]).project(cam);
+      return r && v.x > xMin && v.x < 0.98 && v.y > yMin && v.y < yMax ? r : null;
+    });
+    const exposure = share(rays, (r) => !r.size);
+    if (exposure < EXPOSED || !tappable(zid, cam, pts.filter((p, i) => rays[i] && !rays[i].size))) continue;
+    sphere.center.copy(t);
+    flyOffset(d.multiplyScalar(dist));
+    return { dir: d.toArray(), exposure, dist };
+  }
+  return null;
+}
+function restoreAutoGhost() {
+  keepMarked = false;
+  autoGhosting = true;
+  for (const [id, mode] of autoGhost) { const sys = systems.get(id); if (sys.mode === 'ghost') setMode(sys, mode); }
+  autoGhosting = false;
+  autoGhost.clear();
+  if (marked !== null) refreshMaterials(marked);
 }
 
 // half of the narrower field of view (horizontal is the narrow one on a portrait phone),
@@ -855,10 +1029,12 @@ $('sliceFlip').onclick = () => {
 };
 
 // ---------- saved scenes ----------
+// the student's mode of a system: the one before the quiz ghosted it for the current question
+const userMode = (id) => autoGhost.get(id) ?? systems.get(id).mode;
 function captureScene(name) {
   return {
     name, saved: new Date().toISOString().slice(0, 16).replace('T', ' '),
-    systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: s.mode, ghost: s.ghostOpacity }])),
+    systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: userMode(id), ghost: s.ghostOpacity }])),
     hidden: [...hidden].map(keyOf), isolated: isolated === null ? null : [...isolated].map(keyOf),
     slice: slice && { ...slice }, cam: camera.position.toArray(), target: controls.target.toArray(),
   };
@@ -1134,18 +1310,11 @@ async function start() {
     // attachment names ("X: origin") would make trivial distractors: only quiz them when they are all that is On
     pool() {
       const onlyAtt = [...systems.values()].every((s) => (s.def.id === 'attachments') === (s.mode === 'on'));
-      return [...meshesOf.keys()].filter((z) => pickable(z) && !manifest.structures[z].n.startsWith('Unnamed') &&
-        (onlyAtt || manifest.structures[z].s !== 'attachments'));
+      return [...meshesOf.keys()].filter((z) => pickable(z) && (onlyAtt || manifest.structures[z].s !== 'attachments'));
     },
     isPickable: pickable,
-    mark,
-    frame: (zid, vary) => focus(zid, true, true, vary),
+    mark, quizView, findView, restoreAutoGhost,
     stats: store.stats, recordAnswer: store.recordAnswer,
-    framePool(zids) {   // zids: the topic's structures, or null = everything pickable
-      box.makeEmpty();
-      for (const [zid, node] of nodeOf) if (pickable(zid) && (!zids || zids.has(zid))) box.expandByObject(node);
-      frameBox(box, true);
-    },
     systemDefs: manifest.systems,
     status,
     // Quiz topics: turn the topic's systems On (and wait for them), unhide its structures and drop an
@@ -1201,7 +1370,7 @@ async function start() {
 window.__atlas = {
   ready: false, systems, nodeOf, meshesOf, hidden, camera, controls, scene, renderer, store, keyOf, zidOf, clipPlane,
   get selected() { return selected; }, get isolated() { return isolated; }, get manifest() { return manifest; },
-  get quiz() { return quiz; }, get slice() { return slice; }, get marked() { return marked; }, get tweening() { return !!tween; },
+  get quiz() { return quiz; }, get autoGhost() { return autoGhost; }, userMode, get slice() { return slice; }, get marked() { return marked; }, get tweening() { return !!tween; },
   select, focus, showStructure, setMode: (id, mode) => setMode(systems.get(id), mode), pickAt, setSlice, setGhostOpacity,
   captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf, resetView,
   get attView() { return attView; }, flushView: () => writeView(true),
