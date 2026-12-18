@@ -6,14 +6,18 @@ button { font: inherit; color: inherit; background: #2c3138; border: 1px solid #
 button:hover { background: #363c45; }
 a { color: #9cc7ff; }
 
-#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+/* the page itself never pans, zooms or bounces (a pinch over the panels used to zoom the whole page);
+   panels still scroll (pan-y), the canvas takes every gesture itself */
+html, body { touch-action: pan-x pan-y; overscroll-behavior: none; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 
 /* ---------- side panel (desktop) ---------- */
 #panel { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); width: 340px;
   max-height: calc(100% - 48px - env(safe-area-inset-top)); z-index: 4;
   display: flex; flex-direction: column; background: rgba(28, 31, 35, .92); border: 1px solid #333a42;
   border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,.35); }
-#panel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; }
+#panel header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 8px 12px 4px; }
 #panel h1 { font-size: 16px; margin: 0; font-weight: 600; white-space: nowrap; }
 .toolbar { display: flex; gap: 4px; }
 .toolbar button { padding: 0 10px; }

@@ -29,10 +29,13 @@ Opening index.html directly (file://) does not work — browsers block module/GL
   *Choose topics* instead of *Current view*: pick systems and regions (Head, Neck, Trunk, Upper limb, Lower limb;
   none = all) and optionally a group (e.g. "Cranial nerves"); the live count shows the pool size. Starting turns the
   chosen systems On and undoes Hide / Isolate that would hide them. The last choice is remembered on the device.
+- **Touch**: one finger rotates, two fingers pinch / pan; double-tap a structure to centre it, empty space to see
+  everything. A drag always takes over from a running fly-to. While the camera moves, touch devices render at
+  1 device px per CSS px (full resolution, max 2x, once it stops); the page itself never zooms or scrolls.
 - **Slice** (toolbar): axial / coronal / sagittal clipping plane with a position slider and Flip.
 - **Ghost opacity**: a slider appears under a system set to Ghost.
 - **Last view remembered**: systems (On / Ghost / Off, ghost opacity) and the camera are kept on the device
-  (`atlas.view.v1`, not in Export). **Reset view & systems** (end of the Systems panel) goes back to the defaults;
+  (`atlas.view.v1`, not in Export). **Reset** (toolbar, always visible) goes back to the default view and systems;
   it does not touch notes, scenes or quiz stats.
 - **Scenes** (toolbar): save / restore systems, hidden structures, isolation, slice and camera. Also lists your
   notes and has **Export / Import** (one JSON file) to move notes, scenes and quiz stats between devices.
