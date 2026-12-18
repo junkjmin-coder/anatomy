@@ -383,8 +383,8 @@ function showDescription(zid) {
   desc.textFor(manifest.structures[zid]).then((text) => {
     if (selected !== zid || !text || quiz.hidesDescription) return;
     desc.renderText(text, $('descBody'), $('descChips'));
-    $('descBody').scrollTop = 0;   // a new structure's text starts at the top
     $('desc').hidden = false;
+    $('descBody').scrollTop = 0;   // a new structure's text starts at the top (after unhiding: no effect while hidden)
   });
 }
 
@@ -397,7 +397,7 @@ function select(zid) {
   if (zid !== null) refreshMaterials(zid);
   const info = $('info');
   info.hidden = zid === null;
-  if (zid !== prev) info.scrollTop = $('descBody').scrollTop = 0;   // new structure: card and text from the top
+  if (zid !== prev) info.scrollTop = 0;   // new structure: the card starts at the top (the text: showDescription)
   $('legend').hidden = $('infoLegend').hidden || !info.hidden;
   if (zid !== null) {
     const s = manifest.structures[zid], sys = systems.get(s.s);
