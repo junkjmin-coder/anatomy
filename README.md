@@ -16,8 +16,8 @@ Opening index.html directly (file://) does not work — browsers block module/GL
   structure). The pool is the structures in systems set to On that are not hidden, so narrow it with Off / Hide /
   Isolate or by tapping a group in a structure's path (e.g. "Bones of cranium"). Right/wrong counts per structure are
   kept on the device; *Weak spots* asks only structures missed more often than answered right.
-  - Every target is checked for visibility (rays from the camera to 16 points of the structure). *Name it* uses a
-    viewpoint where at least 35 % of it is exposed; if there is none, the systems lying in front of it are set to
+  - Every target is checked for visibility (rays from the camera to 16 points of the structure, up to 64 when the
+    result is borderline). *Name it* uses a viewpoint where at least 35 % of it is exposed; if there is none, the systems lying in front of it are set to
     Ghost for that question (the target stays opaque) and restored on Next / End / Close. A system you switch yourself
     during the question keeps your choice; saved scenes store your modes, not the quiz's.
   - *Find it* frames the target's surroundings (not the target itself) and shows the system and region as a hint,
