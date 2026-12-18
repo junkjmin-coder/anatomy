@@ -17,7 +17,7 @@ html, body { touch-action: pan-x pan-y; overscroll-behavior: none; }
   max-height: calc(100% - 48px - env(safe-area-inset-top)); z-index: 4;
   display: flex; flex-direction: column; background: rgba(28, 31, 35, .92); border: 1px solid #333a42;
   border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,.35); }
-#panel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; }
+#panel header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 8px 12px 4px; }
 #panel h1 { font-size: 16px; margin: 0; font-weight: 600; white-space: nowrap; }
 .toolbar { display: flex; gap: 4px; }
 .toolbar button { padding: 0 10px; }
