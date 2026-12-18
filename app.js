@@ -1059,7 +1059,7 @@ start();
 // Build stamp in the footer from version.json (written by tools/stamp.sh); nothing extra if it is missing.
 fetch('version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((v) => {
   if (!v || !/^[0-9a-f]{4,40}$/.test(v.commit) || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return;
-  $('build').textContent = ` · build ${v.date} · ${v.commit}`;
+  $('build').textContent = `build ${v.date} · ${v.commit}`;
   $('build').title = `Site built from commit ${v.commit} (${v.date})`;
   $('build').hidden = false;
 }).catch(() => {});

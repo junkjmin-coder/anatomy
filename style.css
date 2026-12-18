@@ -133,6 +133,8 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .qmissed button { width: 100%; text-align: left; margin-bottom: 4px; }
 #attrib a { color: #8fa4bb; }
 #build { white-space: nowrap; color: #8d96a0; }
+#build::before { content: " · "; }
+@media (max-width: 700px) { #build { display: block; } #build::before { content: none; } }   /* own line: credits stay whole */
 [hidden] { display: none !important; }
 
 /* ---------- phone / narrow: top bar + drawer, info as bottom sheet ---------- */
