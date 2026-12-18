@@ -69,6 +69,13 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
   animation: spin .8s linear infinite; display: none; }
 #systems li.loading .spin { display: block; }
 #systems li.error .name { color: #ff8a80; }
+#systems .dl { font-size: 12px; color: #8d96a0; white-space: nowrap; }
+#systems li.error .dl { color: #ff8a80; }
+@media (max-width: 420px) { #systems li:has(.dl:not([hidden])) .count { display: none; } }   /* room for the name */
+/* pressed On / Ghost / Off: colour plus bold white text and a light bar under it (not hue alone) */
+#systems .seg button[aria-pressed="true"] { background: #3d6ea8; border-color: #4f82bf; color: #fff; font-weight: 600;
+  box-shadow: inset 0 -3px 0 #9cc7ff; position: relative; }
+#systems .seg button[aria-pressed="false"] { color: #b6bdc5; }
 .seg { display: flex; flex: none; }
 .seg button { min-width: 42px; padding: 0 6px; border-radius: 0; font-size: 12px; margin-left: -1px; }
 .seg button:first-child { border-radius: 6px 0 0 6px; }
@@ -98,7 +105,11 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
   padding: 4px 12px; border-radius: 12px; background: rgba(0,0,0,.75); font-size: 13px; pointer-events: none; z-index: 20;
   max-width: calc(100% - 24px); text-align: center; }
 #status:empty { display: none; }
-#attrib { position: fixed; right: calc(8px + env(safe-area-inset-right)); bottom: calc(4px + env(safe-area-inset-bottom)); font-size: 11px; color: #7d868f; }
+/* credits: always visible; --foot (set from app.js) = distance from the bottom edge to the top of this line,
+   so the info card / sheet, quiz bar, legend and status sit above it */
+:root { --foot: 24px; }
+#attrib { position: fixed; right: calc(8px + env(safe-area-inset-right)); bottom: calc(4px + env(safe-area-inset-bottom)); z-index: 8;
+  padding: 1px 8px; font-size: 11px; color: #9aa3ad; background: rgba(28, 31, 35, .85); border-radius: 8px; }
 
 /* ---------- quiz bar (bottom, keeps the 3D view above it free) ---------- */
 #quiz { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(22px + env(safe-area-inset-bottom));
@@ -121,6 +132,9 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .qmissed { list-style: none; margin: 0; padding: 0; max-height: 28vh; overflow-y: auto; }
 .qmissed button { width: 100%; text-align: left; margin-bottom: 4px; }
 #attrib a { color: #8fa4bb; }
+#build { white-space: nowrap; color: #8d96a0; }
+#build::before { content: " · "; }
+@media (max-width: 700px) { #build { display: block; } #build::before { content: none; } }   /* own line: credits stay whole */
 [hidden] { display: none !important; }
 
 /* ---------- phone / narrow: top bar + drawer, info as bottom sheet ---------- */
@@ -134,17 +148,18 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
   #panelToggle { display: block; }
   .pane { max-height: 55vh; }
   #quiz { left: 0; right: 0; bottom: 0; width: auto; transform: none; border-radius: 10px 10px 0 0; border-width: 1px 0 0;
-    padding: 8px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
+    bottom: var(--foot); padding: 8px calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left)); }
   .qopts button { font-size: 13px; }
   #panelBody { display: none; }
   #panel.open #panelBody { display: block; }
   #panelToggle[aria-expanded="true"] { background: #3d6ea8; }
   #info { top: auto; left: 0; right: 0; bottom: 0; width: auto; border-radius: 10px 10px 0 0;
-    border-width: 1px 0 0; padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
+    border-width: 1px 0 0; bottom: var(--foot); padding-bottom: 12px; }
   /* just under the top bar (top set from app.js), so neither the info sheet nor the quiz bar covers it */
   #showAll { left: auto; right: calc(12px + env(safe-area-inset-right)); transform: none; }
-  #attrib { left: 8px; right: 8px; text-align: center; bottom: calc(4px + env(safe-area-inset-bottom)); z-index: 2; }
-  #status { bottom: 40px; }
+  #attrib { left: 0; right: 0; bottom: 0; text-align: center; border-radius: 0; background: #1c1f23; border-top: 1px solid #2c3138;
+    padding: 3px calc(8px + env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); }
+  #status { bottom: calc(var(--foot) + 12px); }
 }
 #infoNote { font-size: 12px; color: #e0b050 !important; }
 #infoPath .crumb { min-height: 28px; padding: 0 6px; margin: 1px 0; font-size: 12px; color: #9cc7ff; background: none;
@@ -158,14 +173,13 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .qfoot button { flex: none; }
 #infoAttach { font-size: 13px; }
 #actAttach { width: 100%; margin-top: 8px; }
-#legend { position: fixed; right: calc(10px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom));
+#legend { position: fixed; right: calc(10px + env(safe-area-inset-right)); bottom: calc(var(--foot) + 6px);
   display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px; color: #b6bdc5;
   background: rgba(28, 31, 35, .85); border: 1px solid #333a42; border-radius: 12px; pointer-events: none; z-index: 2; }
-#legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+#legend .dot, #infoLegend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 #legend .dot.insertion { margin-left: 6px; }
 .dot.origin { background: #d94a4a; }
 .dot.insertion { background: #3b7dd8; }
-@media (max-width: 700px) { #legend { bottom: calc(22px + env(safe-area-inset-bottom)); } }
 .qfb:not(.good):not(.bad) { color: #8d96a0; }
 
 /* ---------- description + description search ---------- */
@@ -174,7 +188,7 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 #results li { flex-wrap: wrap; }
 #results .snip { flex-basis: 100%; font-size: 12px; color: #9aa3ad; padding-left: 20px; line-height: 1.3; }
 #results mark { background: #6b5a1e; color: #fff; border-radius: 2px; }
-#info { max-height: calc(100% - 24px - env(safe-area-inset-top)); overflow-y: auto; }
+#info { max-height: calc(100% - 18px - var(--foot) - env(safe-area-inset-top)); overflow-y: auto; }
 #desc { margin: 4px 0 8px; }
 #desc summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 600; color: #c9d0d7; }
 #descChips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
@@ -186,7 +200,7 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 #descBody p { margin: 0 0 6px; color: #c3c9cf !important; }
 #desc .src { font-size: 11px; color: #7d868f !important; margin: 6px 0 0; }
 @media (max-width: 700px) {
-  #info { max-height: 60%; }
+  #info { max-height: calc(60% - var(--foot)); }
   #descBody { max-height: 28vh; }
   #descChips .chip { min-height: 40px; }
   .searchDesc { min-height: 40px; }
@@ -218,3 +232,5 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
 .sliceEnd { font-size: 12px; color: #9aa3ad; min-width: 2.2em; text-align: center; }
 .sliceEnd:empty { display: none; }
 .sliceLevel { margin: 6px 0 0; font-size: 13px; color: #c9d0d7; min-height: 1.4em; }
+#infoLegend { font-size: 12px; display: flex; align-items: center; gap: 6px; }
+#infoLegend .dot.insertion { margin-left: 6px; }

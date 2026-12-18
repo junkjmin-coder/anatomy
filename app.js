@@ -52,11 +52,17 @@ function baseMaterial(color) {
   return matCache.get(color);
 }
 const hoverMat = new THREE.MeshStandardMaterial({ color: '#9fe3ff', emissive: '#1d4d66', roughness: 0.5 });
-const selMat = new THREE.MeshStandardMaterial({ color: '#36b3ff', emissive: '#0b4f86', roughness: 0.45 });
+// Selection: spring green, chosen to stay apart from the origin red / insertion blue patches, the quiz orange,
+// the pale-cyan hover and the system colours (bone ivory, muscle red, nerve yellow), also for red-green colour
+// blindness (it is much lighter than the patches). Blue was confused with the insertion patches.
+const selMat = new THREE.MeshStandardMaterial({ color: '#39ff88', emissive: '#0a5c2a', roughness: 0.45 });
+// the selected muscle in the Attachments view: see-through, so it does not hide its own patches
+const selSeeMat = new THREE.MeshStandardMaterial({ color: '#39ff88', emissive: '#0a5c2a', roughness: 0.45,
+  transparent: true, opacity: 0.35, depthWrite: false });
 const quizMat = new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#7a3d00', roughness: 0.45 });
 // drawn on top of everything, so a quiz target inside other structures still shows as a faint silhouette
 const xrayMat = new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.3, depthTest: false, depthWrite: false });
-const allMaterials = () => [...matCache.values(), hoverMat, selMat, quizMat,
+const allMaterials = () => [...matCache.values(), hoverMat, selMat, selSeeMat, quizMat,
   ...[...systems.values()].map((s) => s.ghostMat).filter(Boolean)];
 function setSide(next) {
   if (next === side) return;
@@ -91,12 +97,20 @@ function refreshMaterials(zid) {
   for (const m of meshesOf.get(zid) || []) {
     const sys = systems.get(m.userData.sys);
     m.material = sys.mode === 'ghost' ? sys.ghostMat
-      : zid === selected ? selMat : zid === marked ? quizMat : zid === hovered ? hoverMat : m.userData.baseMat;
+      : zid === selected ? (attView?.set.has(zid) && m.userData.sys === 'muscles' ? selSeeMat : selMat)
+      : zid === marked ? quizMat : zid === hovered ? hoverMat : m.userData.baseMat;
   }
 }
 
 function applyVisibility() {
-  for (const [zid, node] of nodeOf) node.visible = isVisible(zid);
+  let patches = false;   // any origin/insertion patch on screen in its own colours (Ghost draws them all in one colour)
+  for (const [zid, node] of nodeOf) {
+    node.visible = isVisible(zid);
+    if (node.visible && manifest.structures[zid].s === 'attachments') patches = true;
+  }
+  patches &&= systems.get('attachments').mode === 'on';
+  $('legend').hidden = !patches || !$('info').hidden;   // the card has its own copy (an open card covers this corner)
+  $('infoLegend').hidden = !patches;
   for (const s of systems.values()) if (s.root) s.root.visible = s.mode !== 'off';
   if (selected !== null && !pickable(selected)) select(null);
   if (hovered !== null && !pickable(hovered)) setHover(null);
@@ -112,6 +126,10 @@ const pickable = (zid) => systems.get(manifest.structures[zid].s).mode === 'on' 
 function ensureLoaded(sys) {
   if (sys.loading) return sys.loading;
   sys.row.classList.add('loading');
+  sys.row.classList.remove('error');
+  sys.row.removeAttribute('title');
+  sys.row.setAttribute('aria-busy', true);
+  sys.row.querySelector('.dl').textContent = 'Loading…';
   sys.loading = loader.loadAsync(sys.def.file).then((gltf) => {
     const root = gltf.scene;
     sys.ghostMat = new THREE.MeshStandardMaterial({ color: sys.def.color, transparent: true, opacity: sys.ghostOpacity,
@@ -137,29 +155,43 @@ function ensureLoaded(sys) {
     scene.add(root);
     for (const zid of meshesOf.keys()) if (manifest.structures[zid].s === sys.def.id) refreshMaterials(zid);
     sys.row.classList.remove('loading');
+    sys.row.removeAttribute('aria-busy');
+    sys.row.querySelector('.dl').hidden = true;
     applyVisibility();
     if (slice) updateSliceRange();
     return sys;
   }).catch((err) => {
     console.warn('failed to load', sys.def.file, err);
     sys.row.classList.remove('loading');
+    sys.row.removeAttribute('aria-busy');
+    sys.row.querySelector('.dl').textContent = '⚠ failed — tap On to retry';
     sys.row.classList.add('error');
     sys.row.title = `Could not load ${sys.def.file}`;
     sys.loading = null;
+    const wanted = sys.mode;
     setMode(sys, 'off');
+    sys.wanted = wanted;   // what the student asked for; saved instead of the forced Off (see writeView)
     throw err;
   });
   return sys.loading;
 }
 
+// exactly one of On / Ghost / Off is pressed, always (also for systems that start Off)
+function paintMode(sys) {
+  for (const b of sys.row.querySelectorAll('.seg button')) {
+    b.classList.toggle('on', b.dataset.mode === sys.mode);
+    b.setAttribute('aria-pressed', b.dataset.mode === sys.mode);
+  }
+}
 function setMode(sys, mode) {
   sys.mode = mode;
-  for (const b of sys.row.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.mode === mode);
+  sys.wanted = null;
+  paintMode(sys);
   sys.row.querySelector('.ghostRow').hidden = mode !== 'ghost';
-  if (sys.def.id === 'attachments') $('legend').hidden = mode === 'off';
   if (mode !== 'off' && !sys.root) ensureLoaded(sys).catch(() => {});
   if (sys.root) for (const [zid, list] of meshesOf) if (list[0].userData.sys === sys.def.id) refreshMaterials(zid);
   applyVisibility();
+  saveViewSoon();
 }
 
 // ---------- systems panel ----------
@@ -167,17 +199,23 @@ function buildSystems() {
   const ul = $('systems');
   for (const def of manifest.systems) {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="swatch"></span><span class="name"></span><span class="count"></span><span class="spin"></span>
-      <span class="seg"><button data-mode="on">On</button><button data-mode="ghost">Ghost</button><button data-mode="off">Off</button></span>
+    li.innerHTML = `<span class="swatch"></span><span class="name"></span><span class="count"></span><span class="dl"></span><span class="spin"></span>
+      <span class="seg" role="group"><button data-mode="on">On</button><button data-mode="ghost">Ghost</button><button data-mode="off">Off</button></span>
       <label class="ghostRow" hidden>Opacity <input type="range" min="5" max="90" step="1"><output></output></label>`;
     li.querySelector('.swatch').style.background = def.color;
     li.querySelector('.name').textContent = def.name;
     li.querySelector('.count').textContent = def.count;
+    li.querySelector('.seg').setAttribute('aria-label', `${def.name}: visibility`);
+    // not downloaded yet: show the size (manifest "bytes", optional) until the model is loaded
+    const dl = li.querySelector('.dl');
+    dl.textContent = def.bytes ? `⤓ ${(def.bytes / 1048576).toFixed(1)} MB` : '⤓';
+    dl.title = 'Not downloaded yet';
     li.dataset.sys = def.id;
     const sys = { def, mode: 'off', ghostOpacity: GHOST_OPACITY, root: null, loading: null, ghostMat: null, row: li };
     systems.set(def.id, sys);
-    li.querySelector('.seg').addEventListener('click', (e) => { if (e.target.dataset.mode) setMode(sys, e.target.dataset.mode); });
-    li.querySelector('.ghostRow input').addEventListener('input', (e) => setGhostOpacity(sys, e.target.value / 100));
+    paintMode(sys);
+    li.querySelector('.seg').addEventListener('click', (e) => { if (e.target.dataset.mode) { viewHold = false; setMode(sys, e.target.dataset.mode); } });
+    li.querySelector('.ghostRow input').addEventListener('input', (e) => { viewHold = false; setGhostOpacity(sys, e.target.value / 100); });
     setGhostOpacity(sys, GHOST_OPACITY);
     ul.append(li);
   }
@@ -190,6 +228,7 @@ function setGhostOpacity(sys, v) {
   sys.row.querySelector('.ghostRow input').value = pct;
   sys.row.querySelector('.ghostRow output').textContent = `${pct}%`;
   requestRender();
+  saveViewSoon();
 }
 
 // ---------- render on demand ----------
@@ -218,8 +257,38 @@ function frame(t) {
   renderer.render(scene, camera);
 }
 controls.addEventListener('change', requestRender);
+controls.addEventListener('change', () => saveViewSoon());
+controls.addEventListener('start', () => { viewHold = false; });   // the student moved the camera
 
+// ---------- last view on this device (store.view, key atlas.view.v1) ----------
+// Systems (mode + ghost opacity) and camera are saved shortly after they change. Temporary states are never
+// saved: during the quiz, the Attachments view or a scene restore, before start-up has finished, or while
+// viewHold is set (a deep link's view must not overwrite the saved one until the student changes something).
+let viewReady = false, viewHold = false, restoring = false, viewTimer = 0;
+function saveViewSoon() {
+  if (!viewReady) return;
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(writeView, 600);
+}
+function writeView(now = false) {
+  clearTimeout(viewTimer);
+  if (!viewReady || viewHold || quiz.active || attView || restoring) return;
+  if (tween && !now) return saveViewSoon();   // save where the camera ends up
+  try {
+    store.saveView({ systems: Object.fromEntries([...systems].map(([id, s]) => [id, { mode: s.wanted || s.mode, ghost: s.ghostOpacity }])),
+      cam: camera.position.toArray(), target: controls.target.toArray() });
+  } catch (err) { console.warn('view not saved', err); }
+}
+// iOS may kill a background tab before the timer fires
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && viewTimer) writeView(true); });
+addEventListener('pagehide', () => { if (viewTimer) writeView(true); });
+
+// --foot: height of the strip the credits line reserves at the bottom (style.css); panels sit above it
+function updateFoot() {
+  document.documentElement.style.setProperty('--foot', `${Math.ceil(innerHeight - $('attrib').getBoundingClientRect().top)}px`);
+}
 function resize() {
+  updateFoot();
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   updateViewOffset();
@@ -317,10 +386,12 @@ function showDescription(zid) {
     if (selected !== zid || !text || quiz.hidesDescription) return;
     desc.renderText(text, $('descBody'), $('descChips'));
     $('desc').hidden = false;
+    $('descBody').scrollTop = 0;   // a new structure's text starts at the top (after unhiding: no effect while hidden)
   });
 }
 
 function select(zid) {
+  if (attView && !attView.set.has(zid)) endAttachments();
   $('desc').hidden = true;
   const prev = selected;
   selected = zid;
@@ -328,6 +399,8 @@ function select(zid) {
   if (zid !== null) refreshMaterials(zid);
   const info = $('info');
   info.hidden = zid === null;
+  if (zid !== prev) info.scrollTop = 0;   // new structure: the card starts at the top (the text: showDescription)
+  $('legend').hidden = $('infoLegend').hidden || !info.hidden;
   if (zid !== null) {
     const s = manifest.structures[zid], sys = systems.get(s.s);
     $('infoName').textContent = s.n;
@@ -520,15 +593,31 @@ function isolateGroup(path, depth) {
   applyVisibility();
   status(`Showing only ${path[depth]} (${set.size})`);
 }
-// Muscle + its origin/insertion patches, isolated, with the skeleton as (at least) ghost context.
+// Muscle + its origin/insertion patches, isolated, with the skeleton as ghost context.
+// What the view changed, so leaving it (Show all, deselect, selecting something else, quiz) puts it back.
+let attView = null;   // null | { set, att: previous mode, bones: previous mode }
+function endAttachments() {
+  if (!attView) return;
+  const v = attView;
+  attView = null;
+  if (isolated === v.set) isolated = null;
+  const attSys = systems.get('attachments'), bones = systems.get('skeleton');
+  if (attSys.mode === 'on') setMode(attSys, v.att);       // unless the student changed it by hand meanwhile
+  if (bones.mode === 'ghost') setMode(bones, v.bones);
+  if (selected !== null) refreshMaterials(selected);
+  applyVisibility();
+}
 async function showAttachments(zid) {
   const att = attachmentsOf(zid);
   if (!att.length) return;
   const attSys = systems.get('attachments'), bones = systems.get('skeleton');
+  const prev = attView ? { att: attView.att, bones: attView.bones } : { att: attSys.mode, bones: bones.mode };
   if (attSys.mode !== 'on') setMode(attSys, 'on');
-  if (bones.mode === 'off') setMode(bones, 'ghost');
+  if (bones.mode !== 'ghost') setMode(bones, 'ghost');   // On bones would be hidden by the isolation below
   isolated = new Set([zid, ...att]);
+  attView = { set: isolated, ...prev };
   for (const z of isolated) hidden.delete(z);
+  refreshMaterials(zid);
   applyVisibility();
   try { await ensureLoaded(attSys); } catch { return status('Could not load origins & insertions'); }
   box.makeEmpty();
@@ -537,7 +626,7 @@ async function showAttachments(zid) {
   flyTo(sphere.radius);
 }
 $('actAttach').onclick = () => selected !== null && showAttachments(selected);
-$('showAll').onclick = () => { hidden.clear(); isolated = null; applyVisibility(); };
+$('showAll').onclick = () => { endAttachments(); hidden.clear(); isolated = null; applyVisibility(); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.activeElement !== $('search')) select(null); });
 $('panelToggle').onclick = () => {
   const open = $('panel').classList.toggle('open');
@@ -775,7 +864,9 @@ function captureScene(name) {
   };
 }
 async function restoreScene(sc) {
+  attView = null;   // the scene sets every mode itself
   if (quiz.active) quiz.close();
+  restoring = true;
   for (const [id, st] of Object.entries(sc.systems)) {
     const sys = systems.get(id);
     if (!sys) continue;
@@ -795,6 +886,8 @@ async function restoreScene(sc) {
   setSlice(sc.slice);
   await Promise.allSettled([...systems.values()].map((s) => s.loading));
   if (slice) { slice.pos = sc.slice.pos; updateSliceRange(); }   // keep the saved position even if the box grew
+  restoring = false;
+  saveViewSoon();   // the restored scene becomes the device's last view
   requestRender();
 }
 function renderScenes() {
@@ -969,6 +1062,54 @@ function status(msg, ms = 3000) {
 }
 
 // ---------- start ----------
+// Sets systems (each loaded once) and, if valid, the camera; returns whether the camera was set.
+// Systems missing from v get their manifest default; a view with every system Off falls back to the defaults.
+function applyInitialView(v) {
+  const def = (d) => ({ mode: d.default ? 'on' : 'off', ghost: GHOST_OPACITY });
+  let want = manifest.systems.map((d) => [d, v?.systems?.[d.id] ?? def(d)]);
+  if (want.every(([, w]) => w.mode === 'off')) want = manifest.systems.map((d) => [d, def(d)]);
+  for (const [d, w] of want) {
+    const sys = systems.get(d.id);
+    setGhostOpacity(sys, w.ghost);
+    if (w.mode !== 'off') setMode(sys, w.mode);
+  }
+  if (!v?.cam || !v?.target) return false;
+  const p = new THREE.Vector3().fromArray(v.cam), t = new THREE.Vector3().fromArray(v.target), d = p.distanceTo(t);
+  if (!(d >= controls.minDistance && d <= controls.maxDistance)) return false;
+  tween = null;
+  camera.position.copy(p);
+  controls.target.copy(t);
+  controls.update();
+  return true;
+}
+// guard against restoring a camera that looks at empty space (e.g. the saved systems failed to load)
+function targetNearModels() {
+  box.makeEmpty();
+  for (const s of systems.values()) if (s.root && s.mode !== 'off') box.expandByObject(s.root);
+  return !box.isEmpty() && box.expandByScalar(0.5).containsPoint(controls.target);
+}
+
+// Reset view / defaults: systems, opacities, camera, hidden / isolated, slice, selection. Never notes, scenes,
+// quiz stats or quiz topics.
+async function resetView() {
+  if (quiz.active) quiz.close();
+  endAttachments();
+  select(null);
+  hidden.clear();
+  isolated = null;
+  setSlice(null);
+  viewHold = false;
+  for (const sys of systems.values()) {
+    setGhostOpacity(sys, GHOST_OPACITY);
+    setMode(sys, sys.def.default ? 'on' : 'off');
+  }
+  store.clearView();
+  await Promise.allSettled([...systems.values()].map((s) => s.loading));
+  frameAll();
+  status('View reset to defaults');
+}
+$('resetView').onclick = () => { resetView(); if (phone()) closeDrawer(); };
+
 async function start() {
   resize();
   try {
@@ -1043,12 +1184,17 @@ async function start() {
     onClose() { $('tbQuiz').setAttribute('aria-pressed', false); updateViewOffset(); },
   });
   new ResizeObserver(updateViewOffset).observe($('quiz'));
+  new ResizeObserver(updateFoot).observe($('attrib'));
   status('Loading…', 0);
-  const defaults = [...systems.values()].filter((s) => s.def.default);
-  for (const s of defaults) setMode(s, 'on');
-  await Promise.allSettled(defaults.map((s) => s.loading));
-  frameAll();
+  // Initial view, by precedence: a URL deep link > the last view saved on this device > manifest defaults.
+  // Hook for deep links: parse the URL into linkView ({systems?, cam?, target?}, same shape as store.view)
+  // and set viewHold = true, so opening a link does not overwrite the saved view until the student changes something.
+  const linkView = null;
+  const cam = applyInitialView(linkView ?? store.view);
+  await Promise.allSettled([...systems.values()].map((s) => s.loading));
+  if (!cam || !targetNearModels()) frameAll();
   status('');
+  viewReady = true;
   window.__atlas.ready = true;
 }
 
@@ -1057,7 +1203,8 @@ window.__atlas = {
   get selected() { return selected; }, get isolated() { return isolated; }, get manifest() { return manifest; },
   get quiz() { return quiz; }, get slice() { return slice; }, get marked() { return marked; }, get tweening() { return !!tween; },
   select, focus, showStructure, setMode: (id, mode) => setMode(systems.get(id), mode), pickAt, setSlice, setGhostOpacity,
-  captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf,
+  captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf, resetView,
+  get attView() { return attView; }, flushView: () => writeView(true),
   hitAt(x, y) { const h = castAt(x, y, getPickList()); return h && { zid: h.object.userData.zid, point: h.point.toArray() }; },
   sliceInfo: () => ({ min: sliceMin, max: sliceMax, level: $('sliceLevel').textContent, indicator: sliceInd, spine }),
   // screen position of a structure's bounding-box centre (for tests)
@@ -1068,6 +1215,14 @@ window.__atlas = {
   },
 };
 start();
+
+// Build stamp in the footer from version.json (written by tools/stamp.sh); nothing extra if it is missing.
+fetch('version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((v) => {
+  if (!v || !/^[0-9a-f]{4,40}$/.test(v.commit) || !/^\d{4}-\d{2}-\d{2}$/.test(v.date)) return;
+  $('build').textContent = `build ${v.date} · ${v.commit}`;
+  $('build').title = `Site built from commit ${v.commit} (${v.date})`;
+  $('build').hidden = false;
+}).catch(() => {});
 
 // Offline support (network-first, see sw.js). Service workers need https or localhost.
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))) {

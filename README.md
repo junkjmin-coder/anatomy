@@ -21,6 +21,9 @@ Opening index.html directly (file://) does not work — browsers block module/GL
   chosen systems On and undoes Hide / Isolate that would hide them. The last choice is remembered on the device.
 - **Slice** (toolbar): axial / coronal / sagittal clipping plane with a position slider and Flip.
 - **Ghost opacity**: a slider appears under a system set to Ghost.
+- **Last view remembered**: systems (On / Ghost / Off, ghost opacity) and the camera are kept on the device
+  (`atlas.view.v1`, not in Export). **Reset view & systems** (end of the Systems panel) goes back to the defaults;
+  it does not touch notes, scenes or quiz stats.
 - **Scenes** (toolbar): save / restore systems, hidden structures, isolation, slice and camera. Also lists your
   notes and has **Export / Import** (one JSON file) to move notes, scenes and quiz stats between devices.
 - **My notes** in the info card, saved on the device. Notes, scenes and stats are keyed by
@@ -33,6 +36,18 @@ Opening index.html directly (file://) does not work — browsers block module/GL
 
 `__atlas.focus(zid)` waits for the structure's system to load (it used to do nothing for a system still loading).
 Without `fit = true` it only re-centres and keeps the zoom.
+
+## Build stamp / deploying
+
+The footer shows `build <date> · <commit>` from `version.json`, so you can tell which build is live.
+There is no build step (GitHub Pages serves the branch as-is), so stamp by hand before each push:
+
+    tools/stamp.sh && git add version.json && git commit -m "Build stamp" && git push
+
+`version.json` names the commit that was HEAD when you ran the script, i.e. the **parent** of the stamp commit
+(a commit cannot contain its own hash). The stamp commit changes only `version.json`, so the code served is
+exactly that named commit's. If you push without re-stamping, the footer shows the older stamp; if
+`version.json` is missing, the footer shows only the credits.
 
 ## Rebuild the models (optional)
 

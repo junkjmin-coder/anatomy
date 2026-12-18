@@ -551,6 +551,8 @@ def main(blend):
                         "color": colour, "default": default,
                         "count": sum(1 for s in structures if s["s"] == sid)})
 
+    for s in systems:   # download size, shown in the systems panel until the system is loaded
+        s["bytes"] = os.path.getsize(os.path.join(ROOT, s["file"]))
     manifest = {
         "source": "Z-Anatomy (https://www.z-anatomy.com), CC BY-SA 4.0; exported by tools/export.py",
         "systems": systems,

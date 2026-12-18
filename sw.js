@@ -2,6 +2,8 @@
 // Successful responses are cached as they pass, so an update on the server is used as soon as it is
 // reachable and the cache only matters offline.
 const CACHE = 'atlas-v1';
+// version.json (build stamp) is deliberately not in SHELL: like everything else it is network-first and only
+// cached as it passes, so online the footer always names the build actually served.
 // Seeded at install so the first visit already works offline (the page loads these before the worker
 // controls it). Paths are relative to this file, so the site works under any sub-path.
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'quiz.js', 'store.js', 'describe.js', 'manifest.json', 'manifest.webmanifest',
@@ -34,6 +36,8 @@ self.addEventListener('fetch', (e) => {
     } catch (err) {
       const hit = await caches.match(req) || (req.mode === 'navigate' && await caches.match('./'));
       if (hit) return hit;
+      // build stamp never seen online by this worker: "no stamp" rather than a failed request
+      if (new URL(req.url).pathname.endsWith('/version.json')) return new Response('null', { headers: { 'Content-Type': 'application/json' } });
       throw err;
     }
   })());
