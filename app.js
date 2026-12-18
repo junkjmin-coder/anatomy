@@ -281,7 +281,12 @@ function writeView(now = false) {
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && viewTimer) writeView(true); });
 addEventListener('pagehide', () => { if (viewTimer) writeView(true); });
 
+// --foot: height of the strip the credits line reserves at the bottom (style.css); panels sit above it
+function updateFoot() {
+  document.documentElement.style.setProperty('--foot', `${Math.ceil(innerHeight - $('attrib').getBoundingClientRect().top)}px`);
+}
 function resize() {
+  updateFoot();
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   updateViewOffset();
@@ -1018,6 +1023,7 @@ async function start() {
     onClose() { $('tbQuiz').setAttribute('aria-pressed', false); updateViewOffset(); },
   });
   new ResizeObserver(updateViewOffset).observe($('quiz'));
+  new ResizeObserver(updateFoot).observe($('attrib'));
   status('Loading…', 0);
   // Initial view, by precedence: a URL deep link > the last view saved on this device > manifest defaults.
   // Hook for deep links: parse the URL into linkView ({systems?, cam?, target?}, same shape as store.view)
