@@ -5,6 +5,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as store from './store.js';
 import { createQuiz } from './quiz.js';
 import * as desc from './describe.js';
+import { createLabels } from './labels.js';
 
 const $ = (id) => document.getElementById(id);
 const SIDE = { L: 'Left', R: 'Right' };
@@ -136,6 +137,7 @@ function applyVisibility() {
   if (slice) updateSliceRange();   // the slice range follows what is visible
   $('showAll').hidden = hidden.size === 0 && isolated === null;
   $('showAll').style.top = phone() ? `${obstruction().top}px` : '';
+  labels.invalidate();
   requestRender();
 }
 const pickable = (zid) => systems.get(manifest.structures[zid].s).mode === 'on' && isVisible(zid) && nodeOf.has(zid);
@@ -279,6 +281,7 @@ function frame(t) {
   const moving = controls.update() || !!tween;   // update() fires 'change' (-> requestRender) while damping still moves
   const pr = moving ? MOVING_PR : FULL_PR;
   if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
+  labels.frame(moving);   // labels fade out while the camera moves and are laid out again once it has stopped
   if (moving && pr !== FULL_PR) requestRender();   // one more frame after it stops, at full resolution
   if (hoverPos) { const p = hoverPos; hoverPos = null; hoverPick(p); }
   renderer.render(scene, camera);
@@ -385,6 +388,15 @@ function pickAt(x, y, radius) {
 const label = (zid) => { const s = manifest.structures[zid]; return s.side ? `${s.n} (${s.side})` : s.n; };
 const longLabel = (zid) => { const s = manifest.structures[zid]; return s.side ? `${s.n} (${SIDE[s.side]})` : s.n; };
 
+// ---------- on-model labels (labels.js) ----------
+const labels = createLabels({
+  renderer, scene, camera, meshesOf, getPickList, obstruction, phone, button: $('tbLabels'), coarse: matchMedia('(pointer: coarse)').matches,
+  structures: () => manifest.structures, target: () => controls.target, selected: () => selected, quiz: () => quiz,
+  busy: () => downs.size > 0 || !!tween,
+  colourOf: (zid) => { const s = manifest.structures[zid]; return KIND_COLOUR[s.kind] || systems.get(s.s).def.color; },
+});
+$('tbLabels').onclick = () => labels.toggle();
+
 function setHover(zid, x, y) {
   const tip = $('tip');
   if (zid !== hovered) {
@@ -402,7 +414,11 @@ function setHover(zid, x, y) {
     tip.style.top = `${y + 16}px`;
   }
 }
-function hoverPick({ x, y }) { setHover(pickAt(x, y, 6), x, y); }
+function hoverPick({ x, y }) {
+  const z = labels.hit(x, y);   // a label highlights its structure (the label already names it: no tip)
+  setHover(z ?? pickAt(x, y, 6), x, y);
+  if (z !== null) $('tip').hidden = true;
+}
 
 // ---------- selection ----------
 // Description: hidden until its text has loaded, and hidden entirely while a Name-it question is open.
@@ -542,6 +558,7 @@ function select(zid) {
     showDescription(zid);
     sliceHides(zid);
   }
+  labels.invalidate();
   requestRender();
 }
 
@@ -561,6 +578,7 @@ function mark(zid) {
     x.renderOrder = 10;
     xray.add(x);
   }
+  labels.invalidate();   // hidden while a quiz question is open
   requestRender();
 }
 
@@ -818,10 +836,10 @@ function frameBox(b, animate) {
 }
 
 // ---------- pointer handling (click vs drag, double-tap) ----------
-const downs = new Map();   // pointerId -> {x, y}
+const downs = new Map();   // pointerId -> {x, y, label: zid of the label pressed, or null}
 let gestureMulti = false, lastTap = null;
 canvas.addEventListener('pointerdown', (e) => {
-  downs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  downs.set(e.pointerId, { x: e.clientX, y: e.clientY, label: labels.hit(e.clientX, e.clientY) });
   if (downs.size > 1) gestureMulti = true;
   setHover(null);
 });
@@ -846,7 +864,8 @@ function endPointer(e) {
     Math.hypot(e.clientX - d.x, e.clientY - d.y) <= TAP_SLOP;
   if (!downs.size) gestureMulti = false;
   if (!tap) return;
-  const zid = pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 6 : 16);   // mouse: same radius as hover
+  // a tap on a label selects its structure, like a tap on the mesh (mouse: same radius as hover)
+  const zid = d.label ?? pickAt(e.clientX, e.clientY, e.pointerType === 'mouse' ? 6 : 16);
   if (quiz.capturesTaps) { if (zid !== null) quiz.tap(zid); return; }
   if (quiz.asking) return;   // no info card while a question is open
   const now = performance.now();
@@ -951,6 +970,7 @@ function setSlice(next) {
   setSide(slice ? THREE.DoubleSide : THREE.FrontSide);
   if (slice) updateSliceRange();
   else updateSliceUI();
+  labels.invalidate(true);
   requestRender();
 }
 // flip=false keeps p[axis] <= pos: inferior (axial), posterior (coronal), -x = the patient's right (sagittal).
@@ -1003,6 +1023,7 @@ function updateClipPlane() {
   clipPlane.set(n, slice.flip ? -slice.pos : slice.pos);   // kept: n·p + constant >= 0
   placeIndicator(n[slice.axis] * 0.0005);
   updateLevel();
+  labels.invalidate(true);
 }
 // Range = what is visible (hidden / isolated structures and Off systems do not count). Called again
 // whenever visibility changes while slicing.
@@ -1385,6 +1406,7 @@ async function resetView() {
   hidden.clear();
   isolated = null;
   setSlice(null);
+  labels.set(false);
   viewHold = false;
   for (const sys of systems.values()) {
     setGhostOpacity(sys, GHOST_OPACITY);
@@ -1476,6 +1498,7 @@ async function start() {
   const cam = applyInitialView(linkView ?? store.view);
   await Promise.allSettled([...systems.values()].map((s) => s.loading));
   if (!cam || !targetNearModels()) frameAll();
+  if (labels.stored) labels.set(true);
   status('');
   viewReady = true;
   window.__atlas.ready = true;
@@ -1487,7 +1510,7 @@ window.__atlas = {
   get quiz() { return quiz; }, get autoGhost() { return autoGhost; }, userMode, get slice() { return slice; }, get marked() { return marked; }, get tweening() { return !!tween; },
   select, focus, showStructure, setMode: (id, mode) => setMode(systems.get(id), mode), pickAt, setSlice, setGhostOpacity,
   captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf, resetView,
-  get attView() { return attView; }, flushView: () => writeView(true),
+  get attView() { return attView; }, labels, flushView: () => writeView(true),
   hitAt(x, y) { const h = castAt(x, y, getPickList()); return h && { zid: h.object.userData.zid, point: h.point.toArray() }; },
   sliceInfo: () => ({ min: sliceMin, max: sliceMax, level: $('sliceLevel').textContent, indicator: sliceInd, spine }),
   // screen position of a structure's bounding-box centre (for tests)

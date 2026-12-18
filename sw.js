@@ -6,7 +6,7 @@ const CACHE = 'atlas-v1';
 // cached as it passes, so online the footer always names the build actually served.
 // Seeded at install so the first visit already works offline (the page loads these before the worker
 // controls it). Paths are relative to this file, so the site works under any sub-path.
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'quiz.js', 'store.js', 'describe.js', 'manifest.json', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'labels.js', 'quiz.js', 'store.js', 'describe.js', 'manifest.json', 'manifest.webmanifest',
   'icon.svg', 'vendor/three.module.min.js', 'vendor/jsm/controls/OrbitControls.js', 'vendor/jsm/loaders/GLTFLoader.js',
   'vendor/jsm/loaders/DRACOLoader.js', 'vendor/jsm/utils/BufferGeometryUtils.js',
   'vendor/draco/draco_wasm_wrapper.js', 'vendor/draco/draco_decoder.wasm', 'vendor/draco/draco_decoder.js'];

@@ -32,6 +32,13 @@ Opening index.html directly (file://) does not work — browsers block module/GL
 - **Touch**: one finger rotates, two fingers pinch / pan; double-tap a structure to centre it, empty space to see
   everything. A drag always takes over from a running fly-to. While the camera moves, touch devices render at
   1 device px per CSS px (full resolution, max 2x, once it stops); the page itself never zooms or scrolls.
+- **Labels** (toolbar, off by default, remembered on the device as `atlas.labels.v1`; Reset turns it off): names of
+  the larger visible structures in systems set to On (at most 24 on a desktop, 14 on a phone, 12 below 360 px) in two
+  side columns with leader lines to a point on each structure's visible surface. Ranked by visible area, closeness
+  to the centre and system (one label per name first; raw source codes and "Unnamed" structures are skipped; a
+  phone writes a trailing muscle / nerve / artery / vein as m. / n. / a. / v.). Tap or click a label to select its
+  structure; a drag that starts on a label still rotates. Labels fade out while the camera moves, are laid out
+  again 0.2 s after it stops, and are hidden while a quiz question is open. They never change the camera or modes.
 - **Slice** (toolbar): axial / coronal / sagittal clipping plane with a position slider and Flip.
 - **Ghost opacity**: a slider appears under a system set to Ghost.
 - **Last view remembered**: systems (On / Ghost / Off, ghost opacity) and the camera are kept on the device
