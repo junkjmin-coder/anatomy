@@ -23,6 +23,9 @@ import bpy
 import mathutils
 import mathutils.bvhtree
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import apply_audit  # noqa: E402  (tools/apply_audit.py)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS = os.path.join(ROOT, "models")
 
@@ -123,7 +126,7 @@ SUFFIX_RE = re.compile(r"\.([a-z])$")
 SKIP_SUFFIXES = {"g", "j", "t", "i", "s"}
 # muscle attachment areas: "<muscle>.o2r" = origin no. 2, right; ".el" = insertion ("end"), left
 ATTACH_RE = re.compile(r"\.([oe])(\d*)([lr])$")
-ATTACH_COLOUR = {"origin": "#d94a4a", "insertion": "#3b7dd8"}
+ATTACH_COLOUR = {"origin": "#d94a4a", "insertion": "#3b7dd8", "other": "#9a9a9a"}   # same as the viewer
 
 
 def log(*a):
@@ -517,9 +520,17 @@ def main(blend):
         e["mesh"].name = f"{label}#{zid}"
         ob = bpy.data.objects.new(f"{label}#{zid}", e["mesh"])
         ob["zid"] = zid
-        if e["c"]:
-            ob["c"] = e["c"]
+        e["ob"] = ob
         export_cols[e["s"]].objects.link(ob)
+    # attachment audit (tools/apply_audit.py): relabel patches, rename misnamed muscles, link parts to their whole
+    # muscle. After zid assignment, so the order (and every zid) is the same as without it; writes data/attachments.json.
+    audit_data, _ = apply_audit.apply(structures, json.load(open(apply_audit.AUDIT, encoding="utf-8")))
+    apply_audit.write_data(audit_data)
+    for zid, e in enumerate(entries):
+        if structures[zid].get("kind"):
+            e["c"] = ATTACH_COLOUR[structures[zid]["kind"]]
+        if e["c"]:
+            e["ob"]["c"] = e["c"]
 
     os.makedirs(MODELS, exist_ok=True)
     native_draco = blender_has_draco()
