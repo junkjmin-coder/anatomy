@@ -101,6 +101,7 @@ function applyVisibility() {
   if (selected !== null && !pickable(selected)) select(null);
   if (hovered !== null && !pickable(hovered)) setHover(null);
   pickList = null;
+  if (slice) updateSliceRange();   // the slice range follows what is visible
   $('showAll').hidden = hidden.size === 0 && isolated === null;
   $('showAll').style.top = phone() ? `${obstruction().top}px` : '';
   requestRender();
@@ -360,6 +361,7 @@ function select(zid) {
     $('infoAttach').textContent = text;
     $('actAttach').hidden = !att.length;
     showDescription(zid);
+    sliceHides(zid);
   }
   requestRender();
 }
@@ -561,43 +563,194 @@ $('tbQuiz').onclick = () => (quiz.active ? quiz.close() : quiz.open());
 // ---------- slice plane ----------
 // renderer-wide clipping plane, so base, ghost, hover, selection and quiz materials are all cut.
 // shortcut: open cut without caps, add stencil caps if the hollow look bothers
+// (capped cross-sections were measured at ~3x draw calls and look wrong for brain, heart and vessels)
 const clipPlane = new THREE.Plane();
 let slice = null;                  // null | { axis: 'x'|'y'|'z', pos: world units, flip }
 let sliceMin = 0, sliceMax = 1;
+const sliceBox = new THREE.Box3();  // visible anatomy, sets the slider range and the indicator size
+const sliceMemory = {};            // axis -> { pos, flip } of the last slice on that axis (this session)
+const EDGE_ON = Math.sin(THREE.MathUtils.degToRad(10));
 function setSlice(next) {
+  if (slice) sliceMemory[slice.axis] = { pos: slice.pos, flip: slice.flip };
   slice = next ? { ...next } : null;
+  if (slice && typeof slice.flip !== 'boolean') slice.flip = defaultFlip(slice.axis);
   renderer.clippingPlanes = slice ? [clipPlane] : [];
   setSide(slice ? THREE.DoubleSide : THREE.FrontSide);
   if (slice) updateSliceRange();
   else updateSliceUI();
   requestRender();
 }
-// Default kept side: below (axial), behind (coronal), -x half (sagittal); Flip keeps the other side.
+// flip=false keeps p[axis] <= pos: inferior (axial), posterior (coronal), -x = the patient's right (sagittal).
+// Default: keep the half beyond the plane as seen from the camera, so the cut face looks at you;
+// seen edge-on (within 10°), keep the anatomical default half above.
+function defaultFlip(axis) {
+  const d = camera.position.clone().sub(controls.target).normalize();
+  return Math.abs(d[axis]) < EDGE_ON ? false : d[axis] < 0;
+}
+// Off and on again: the axis's last plane comes back if the orbit target is on its kept side and the plane
+// is within half a screen height of it; otherwise (you have moved elsewhere) a new plane through the target,
+// so the view is never emptied.
+function sliceFor(axis) {
+  const m = sliceMemory[axis];
+  const reach = camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const kept = m && (m.flip ? 1 : -1) * (controls.target[axis] - m.pos);   // >= 0: target on the kept side
+  if (!slice && m && kept >= 0 && kept <= reach) return { axis, ...m };
+  return { axis, pos: undefined, flip: undefined };   // through the orbit target (updateSliceRange)
+}
+
+// Indicator: faint quad + outline at the plane, sized to the visible anatomy. Not in the pick list and not
+// a system root, so picking, framing and the slice range ignore it. The renderer-wide clip would cut it,
+// so it sits 0.5 mm inside the kept half; the outline is drawn on top of everything.
+const sliceInd = new THREE.Group();
+sliceInd.visible = false;
+const indQuad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+  color: '#7fd1ff', transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true }));
+const indLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+  [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([x, y]) => new THREE.Vector3(x, y, 0))),
+  new THREE.LineBasicMaterial({ color: '#7fd1ff', transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }));
+indQuad.renderOrder = 9; indLine.renderOrder = 11;
+sliceInd.add(indQuad, indLine);
+sliceInd.raycast = indQuad.raycast = indLine.raycast = () => {};
+scene.add(sliceInd);
+const IND_ROT = { x: [0, Math.PI / 2, 0], y: [-Math.PI / 2, 0, 0], z: [0, 0, 0] };
+const IND_UV = { x: ['z', 'y'], y: ['x', 'z'], z: ['x', 'y'] };
+function placeIndicator(offset) {
+  sliceInd.visible = !sliceBox.isEmpty();
+  if (!sliceInd.visible) return;
+  const a = slice.axis, [u, v] = IND_UV[a], size = sliceBox.getSize(new THREE.Vector3());
+  sliceInd.rotation.set(...IND_ROT[a]);
+  sliceInd.scale.set(size[u] * 1.08, size[v] * 1.08, 1);
+  sliceBox.getCenter(sliceInd.position);
+  sliceInd.position[a] = slice.pos + offset;
+}
+
 function updateClipPlane() {
   const n = new THREE.Vector3();
   n[slice.axis] = slice.flip ? 1 : -1;
   clipPlane.set(n, slice.flip ? -slice.pos : slice.pos);   // kept: n·p + constant >= 0
+  placeIndicator(n[slice.axis] * 0.0005);
+  updateLevel();
 }
+// Range = what is visible (hidden / isolated structures and Off systems do not count). Called again
+// whenever visibility changes while slicing.
 function updateSliceRange() {
-  box.makeEmpty();
-  for (const s of systems.values()) if (s.root && s.mode !== 'off') box.expandByObject(s.root);
-  if (!box.isEmpty()) { sliceMin = box.min[slice.axis]; sliceMax = box.max[slice.axis]; }
-  slice.pos = Math.min(sliceMax, Math.max(sliceMin, slice.pos ?? (sliceMin + sliceMax) / 2));
+  sliceBox.makeEmpty();
+  for (const s of systems.values()) {
+    if (s.root && s.mode !== 'off') s.root.traverseVisible((o) => { if (o.isMesh) sliceBox.expandByObject(o); });
+  }
+  if (!sliceBox.isEmpty()) { sliceMin = sliceBox.min[slice.axis]; sliceMax = sliceBox.max[slice.axis]; }
+  slice.pos = Math.min(sliceMax, Math.max(sliceMin, slice.pos ?? controls.target[slice.axis]));
   updateClipPlane();
   updateSliceUI();
 }
+const SLICE_ENDS = { y: ['Inf', 'Sup'], z: ['Post', 'Ant'], x: ['R', 'L'] };   // +x is the patient's left
 function updateSliceUI() {
   for (const b of $('sliceAxis').children) b.classList.toggle('on', b.dataset.axis === (slice?.axis || ''));
   $('slicePos').disabled = $('sliceFlip').disabled = !slice;
   if (slice) $('slicePos').value = Math.round((slice.pos - sliceMin) / (sliceMax - sliceMin || 1) * 1000);
   $('sliceFlip').classList.toggle('on', !!slice?.flip);
   $('tbSlice').classList.toggle('active', !!slice);
+  [$('sliceLo').textContent, $('sliceHi').textContent] = slice ? SLICE_ENDS[slice.axis] : ['', ''];
+  if (!slice) { sliceInd.visible = false; updateLevel(); }
 }
+
+// ---------- slice level read-out (from this model's geometry only) ----------
+// Axial: vertebral body = the anterior 30% (z+ is anterior) of each vertebra's vertices; a level runs between
+// the midpoints of neighbouring body centres (measured within 4.4 mm of the disc centres in this model).
+// Atlas and axis overlap (dens), so above C2/C3 reads "C1–C2". Sacrum and coccyx use their whole extent.
+// Sagittal: x = 0 is the median plane (vertebrae symmetric about it to 0.1 mm); +x is the patient's left.
+// Coronal: no named level exists in the data: the largest bones cut, ranked by bounding-box volume.
+const VERTEBRA = /^(?:Atlas \((C1)\)|Axis \((C2)\)|Vertebra ([CTL]\d+)|(Sacrum)|(Coccyx))$/;
+const SOLE_Y = 0;   // the feet stand on y = 0 (skeleton min y measured -2.3 mm)
+let spine = null, boneBoxes = null;
+function buildSpine() {
+  const v = new THREE.Vector3(), out = {};
+  manifest.structures.forEach((s, zid) => {
+    const m = s.s === 'skeleton' && s.n.match(VERTEBRA);
+    if (!m || !meshesOf.has(zid)) return;
+    const pts = [];
+    for (const mesh of meshesOf.get(zid)) {
+      const p = mesh.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld); pts.push(v.y, v.z); }
+    }
+    let zMin = Infinity, zMax = -Infinity, yMin = Infinity, yMax = -Infinity, bMin = Infinity, bMax = -Infinity;
+    for (let i = 0; i < pts.length; i += 2) { zMin = Math.min(zMin, pts[i + 1]); zMax = Math.max(zMax, pts[i + 1]); }
+    for (let i = 0; i < pts.length; i += 2) {
+      yMin = Math.min(yMin, pts[i]); yMax = Math.max(yMax, pts[i]);
+      if (pts[i + 1] >= zMax - 0.3 * (zMax - zMin)) { bMin = Math.min(bMin, pts[i]); bMax = Math.max(bMax, pts[i]); }
+    }
+    out[m.slice(1).find(Boolean)] = { yMin, yMax, yc: (bMin + bMax) / 2 };
+  });
+  const order = ['C2', 'C3', 'C4', 'C5', 'C6', 'C7', ...Array.from({ length: 12 }, (_, i) => `T${i + 1}`),
+    'L1', 'L2', 'L3', 'L4', 'L5', 'Sacrum'];
+  if (!order.every((k) => out[k]) || !out.C1 || !out.Coccyx) return [];   // incomplete data: no vertebral levels
+  const bands = order.map((k, i) => ({
+    label: k === 'C2' ? 'C1–C2' : k,
+    top: i ? (out[order[i - 1]].yc + out[k].yc) / 2 : Math.max(out.C1.yMax, out.C2.yMax),
+    bottom: k === 'Sacrum' ? out.Sacrum.yMin : (out[k].yc + out[order[i + 1]].yc) / 2,
+  }));
+  bands.push({ label: 'Coccyx', top: out.Coccyx.yMax, bottom: out.Coccyx.yMin });
+  return bands;
+}
+// bones cut by the plane; those around the orbit target (in the plane's other two axes) first
+function bonesCut(axis, pos) {
+  if (!boneBoxes) {
+    boneBoxes = [];
+    for (const [zid, node] of nodeOf) {
+      if (manifest.structures[zid].s !== 'skeleton') continue;
+      const b = new THREE.Box3().setFromObject(node, true), size = b.getSize(new THREE.Vector3());
+      boneBoxes.push({ name: manifest.structures[zid].n, b, vol: size.x * size.y * size.z });
+    }
+    boneBoxes.sort((p, q) => q.vol - p.vol);
+  }
+  const t = controls.target, [u, v] = IND_UV[axis], NEAR = 0.02;
+  const cut = boneBoxes.filter(({ b }) => b.min[axis] <= pos && b.max[axis] >= pos);
+  const near = cut.filter(({ b }) => b.min[u] - NEAR <= t[u] && t[u] <= b.max[u] + NEAR && b.min[v] - NEAR <= t[v] && t[v] <= b.max[v] + NEAR);
+  return [...new Set((near.length ? near : cut).map((c) => c.name))].slice(0, 2);
+}
+function sliceLevel() {
+  const p = slice.pos, mm = (d) => Math.round(Math.abs(d) * 1000);
+  if (slice.axis === 'x') return mm(p) <= 2 ? 'Median plane (±2 mm)' : `≈ ${mm(p)} mm ${p > 0 ? 'left' : 'right'} of the median plane`;
+  const bones = systems.get('skeleton')?.root;
+  if (slice.axis === 'y' && bones) {
+    spine ??= buildSpine();
+    const band = spine.find((b) => p <= b.top && p >= b.bottom);
+    if (band) return /\d/.test(band.label) ? `≈ ${band.label} vertebral level` : `≈ through the ${band.label.toLowerCase()}`;
+  }
+  const cut = bones ? bonesCut(slice.axis, p) : [];
+  if (cut.length) return `≈ through ${cut.join(', ')}`;
+  if (slice.axis === 'y') return `≈ ${mm(p - SOLE_Y)} mm above the soles`;
+  return sliceBox.isEmpty() ? '' : `≈ ${mm(sliceBox.max.z - p)} mm behind the front of the visible anatomy`;
+}
+controls.addEventListener('change', () => { if (slice && slice.axis !== 'x') updateLevel(); });   // "through" follows the target
+let levelQueued = false;
+function updateLevel() {   // at most once per frame while the slider is dragged
+  if (levelQueued) return;
+  levelQueued = true;
+  requestAnimationFrame(() => {
+    levelQueued = false;
+    const text = slice ? `${sliceLevel()} (in this model)` : '';
+    $('sliceLevel').textContent = text;
+    if (text) $('slicePos').setAttribute('aria-valuetext', text); else $('slicePos').removeAttribute('aria-valuetext');
+  });
+}
+// status hint when a structure (just selected or searched) lies entirely on the cut-away side
+const hintBox = new THREE.Box3();
+function sliceHides(zid) {
+  if (!slice || zid === null || !nodeOf.has(zid)) return false;
+  hintBox.setFromObject(nodeOf.get(zid));
+  const c = slice.flip ? hintBox.max[slice.axis] < slice.pos : hintBox.min[slice.axis] > slice.pos;
+  if (c) status('Hidden by slice — Flip?', 4000);
+  return c;
+}
+
 $('sliceAxis').onclick = (e) => {
   const axis = e.target.dataset?.axis;
   if (axis === undefined) return;
   if (!axis) return setSlice(null);
-  setSlice({ axis, pos: slice?.axis === axis ? slice.pos : undefined, flip: slice?.axis === axis && slice.flip });
+  if (slice?.axis === axis) return;   // re-clicking the active axis keeps position and flip
+  setSlice(sliceFor(axis));
+  sliceHides(selected);
 };
 $('slicePos').addEventListener('input', (e) => {
   if (!slice) return;
@@ -605,7 +758,12 @@ $('slicePos').addEventListener('input', (e) => {
   updateClipPlane();
   requestRender();
 });
-$('sliceFlip').onclick = () => { if (slice) { slice.flip = !slice.flip; updateClipPlane(); updateSliceUI(); requestRender(); } };
+$('sliceFlip').onclick = () => {
+  if (!slice) return;
+  slice.flip = !slice.flip;
+  updateClipPlane(); updateSliceUI(); requestRender();
+  sliceHides(selected);
+};
 
 // ---------- saved scenes ----------
 function captureScene(name) {
@@ -901,6 +1059,7 @@ window.__atlas = {
   select, focus, showStructure, setMode: (id, mode) => setMode(systems.get(id), mode), pickAt, setSlice, setGhostOpacity,
   captureScene, restoreScene, frameAll, isolateGroup, showAttachments, attachmentsOf,
   hitAt(x, y) { const h = castAt(x, y, getPickList()); return h && { zid: h.object.userData.zid, point: h.point.toArray() }; },
+  sliceInfo: () => ({ min: sliceMin, max: sliceMax, level: $('sliceLevel').textContent, indicator: sliceInd, spine }),
   // screen position of a structure's bounding-box centre (for tests)
   screenOf(zid) {
     const p = box.setFromObject(nodeOf.get(zid)).getCenter(new THREE.Vector3()).project(camera);

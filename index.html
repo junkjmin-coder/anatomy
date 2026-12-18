@@ -44,9 +44,12 @@
       <button data-axis="">Off</button><button data-axis="y">Axial</button><button data-axis="z">Coronal</button><button data-axis="x">Sagittal</button>
     </div>
     <div class="row">
+      <span id="sliceLo" class="sliceEnd"></span>
       <input id="slicePos" type="range" min="0" max="1000" step="1" value="500" aria-label="Slice position" disabled>
+      <span id="sliceHi" class="sliceEnd"></span>
       <button id="sliceFlip" disabled>Flip</button>
     </div>
+    <p id="sliceLevel" class="sliceLevel"></p>
   </div>
 
   <div id="scenesPane" class="pane" hidden>

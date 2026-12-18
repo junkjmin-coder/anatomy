@@ -213,3 +213,8 @@ input[type=range]:disabled { opacity: .35; cursor: default; }
   .qgroup { font-size: 16px; }
 }
 #quiz.setup .qfb:empty, #quiz.summary .qfb:empty { min-height: 0; margin: 0; }
+
+/* ---------- slice pane: slider end labels + level read-out ---------- */
+.sliceEnd { font-size: 12px; color: #9aa3ad; min-width: 2.2em; text-align: center; }
+.sliceEnd:empty { display: none; }
+.sliceLevel { margin: 6px 0 0; font-size: 13px; color: #c9d0d7; min-height: 1.4em; }
