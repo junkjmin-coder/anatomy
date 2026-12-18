@@ -126,6 +126,7 @@ function ensureLoaded(sys) {
   if (sys.loading) return sys.loading;
   sys.row.classList.add('loading');
   sys.row.classList.remove('error');
+  sys.row.removeAttribute('title');
   sys.row.setAttribute('aria-busy', true);
   sys.row.querySelector('.dl').textContent = 'Loading…';
   sys.loading = loader.loadAsync(sys.def.file).then((gltf) => {
